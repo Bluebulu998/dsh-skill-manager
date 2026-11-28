@@ -37,6 +37,44 @@ window.__ModuleLoader__.load({
       return isArchivePath(path) ? 'bundled' : source
     }
 
+    // Project roots come from the registered workspaces. Grouping them by
+    // source alone puts every repository's `.agents/skills` in one section, so
+    // a project group is keyed by its resolved project root instead.
+    const PROJECT_SOURCES = new Set(['project-dsh', 'project-agents'])
+
+    function projectKeyOf(project) {
+      if (!project || typeof project.path !== 'string' || project.path.length === 0) return undefined
+      return project.path.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
+    }
+
+    function projectTitleOf(project) {
+      const titles = Array.isArray(project.titles)
+        ? project.titles.filter((title) => typeof title === 'string' && title.length > 0)
+        : []
+      if (titles.length > 0) return titles.join(' · ')
+      const normalized = project.path.replace(/\\/g, '/').replace(/\/+$/, '')
+      const leaf = normalized.slice(normalized.lastIndexOf('/') + 1)
+      return leaf.length > 0 ? leaf : project.path
+    }
+
+    // The group header already names the project, so a project row only needs
+    // the scan root and skill directory that follow it. Keep the full path as
+    // the element's tooltip.
+    function displaySkillPath(skill, project) {
+      const full = skill.path
+      if (!project || typeof project.path !== 'string' || project.path.length === 0) return full
+      const normalizedFull = full.replace(/\\/g, '/')
+      const normalizedBase = project.path.replace(/\\/g, '/').replace(/\/+$/, '')
+      const prefix = `${normalizedBase.toLowerCase()}/`
+      if (!normalizedFull.toLowerCase().startsWith(prefix)) return full
+      const separator = full.includes('\\') ? '\\' : '/'
+      let relative = normalizedFull.slice(prefix.length).replace(/\//g, separator)
+      if (relative.toLowerCase().endsWith(`${separator}skill.md`)) {
+        relative = relative.slice(0, -(separator.length + 'SKILL.md'.length))
+      }
+      return relative
+    }
+
     // The two invocation keys are the whole policy surface, so they also define
     // the three states a row can be in. Kept as one function: the badge and the
     // filter must never disagree about what "disabled" means.
@@ -93,6 +131,9 @@ window.__ModuleLoader__.load({
       skillCount: '个技能',
       rootsCount: '个根目录',
       sourceLabel: '来源',
+      groupProject: '项目',
+      collapseGroup: '收起',
+      expandGroup: '展开',
       warnRefresh: '扫描未完成，列表可能不完整。',
       'source.project-dsh': '项目 · DSH',
       'source.project-agents': '项目 · Agents',
@@ -159,6 +200,9 @@ window.__ModuleLoader__.load({
       skillCount: 'skills',
       rootsCount: 'roots',
       sourceLabel: 'Source',
+      groupProject: 'Project',
+      collapseGroup: 'Collapse',
+      expandGroup: 'Expand',
       warnRefresh: 'The scan was incomplete, so this list may be missing skills.',
       'source.project-dsh': 'Project · DSH',
       'source.project-agents': 'Project · Agents',
@@ -492,6 +536,35 @@ window.__ModuleLoader__.load({
   font-size: 11px;
   line-height: 17px;
 }
+.dsc-group-path {
+  max-width: min(50%, 420px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.dsc-group-toggle {
+  flex: none;
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dsw-alias-label-tertiary);
+  cursor: pointer;
+}
+.dsc-group-toggle:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-secondary); }
+.dsc-group-toggle:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary);
+  outline-offset: 2px;
+}
+.dsc-group-arrow { transition: transform 120ms ease; }
+.dsc-group-arrow.is-open { transform: rotate(90deg); }
 @media (max-width: 640px) {
   .dsc-content { padding-inline: 16px; }
   .dsc-row { grid-template-columns: minmax(0, 1fr) 84px 84px; }
@@ -617,6 +690,7 @@ window.__ModuleLoader__.load({
       const [revealErrors, setRevealErrors] = React.useState({})
       const [showMissing, setShowMissing] = React.useState(false)
       const [visibility, setVisibility] = React.useState('all')
+      const [collapsedGroups, setCollapsedGroups] = React.useState({})
       const alive = React.useRef(true)
       const requestId = React.useRef(0)
 
@@ -729,17 +803,30 @@ window.__ModuleLoader__.load({
         for (const skill of data.skills) {
           if (!matchesVisibility(skill, visibility)) continue
           const source = effectiveSource(skill.source || 'custom', skill.path)
-          if (!map.has(source)) map.set(source, [])
-          map.get(source).push(skill)
+          const project = PROJECT_SOURCES.has(source) ? skill.project : undefined
+          const projectKey = projectKeyOf(project)
+          const key = projectKey ? `project:${projectKey}` : `source:${source}`
+          if (!map.has(key)) {
+            map.set(key, {
+              key,
+              source,
+              project: projectKey ? project : undefined,
+              projectPath: projectKey ? project.path : undefined,
+              label: projectKey ? `${t('groupProject')} · ${projectTitleOf(project)}` : sourceLabel(t, source),
+              rank: projectKey ? displayRank('project-dsh') : displayRank(source),
+              skills: [],
+            })
+          }
+          map.get(key).skills.push(skill)
         }
-        return [...map.entries()]
-          .map(([source, skills]) => ({
-            source,
-            label: sourceLabel(t, source),
-            rank: displayRank(source),
-            skills: skills.slice().sort((left, right) => left.name.localeCompare(right.name)),
+        return [...map.values()]
+          .map((group) => ({
+            ...group,
+            skills: group.skills.slice().sort((left, right) => left.name.localeCompare(right.name)),
           }))
-          .sort((left, right) => left.rank - right.rank || left.source.localeCompare(right.source))
+          .sort((left, right) => left.rank - right.rank
+            || left.label.localeCompare(right.label)
+            || left.key.localeCompare(right.key))
       }, [data, t, visibility])
 
       const roots = React.useMemo(() => {
@@ -880,13 +967,36 @@ window.__ModuleLoader__.load({
               )
               : null,
 
-            groups.map((group) => h('section', { key: group.source, className: 'dsc-source-group' },
-              h('div', { className: 'dsc-group-head' },
-                h('h2', null, group.label),
-                h('span', { className: 'dsc-group-count' }, countText(t, group.skills.length, 'skillCount')),
-                h('span', { className: 'dsc-chip' }, group.source),
-              ),
-              h('div', { className: 'dsc-list' },
+            groups.map((group) => {
+              const isCollapsed = collapsedGroups[group.key] === true
+              return h('section', { key: group.key, className: 'dsc-source-group' },
+                h('div', { className: 'dsc-group-head' },
+                  h('button', {
+                    type: 'button',
+                    className: 'dsc-group-toggle',
+                    'aria-expanded': !isCollapsed,
+                    'aria-label': isCollapsed ? t('expandGroup') : t('collapseGroup'),
+                    title: isCollapsed ? t('expandGroup') : t('collapseGroup'),
+                    onClick: () => setCollapsedGroups((current) => ({ ...current, [group.key]: !isCollapsed })),
+                  }, h('svg', {
+                    className: `dsc-group-arrow${isCollapsed ? '' : ' is-open'}`,
+                    width: 14,
+                    height: 14,
+                    viewBox: '0 0 16 16',
+                    fill: 'none',
+                    stroke: 'currentColor',
+                    strokeWidth: 1.5,
+                    strokeLinecap: 'round',
+                    strokeLinejoin: 'round',
+                    'aria-hidden': true,
+                  }, h('path', { d: 'M6 3l5 5-5 5' }))),
+                  h('h2', null, group.label),
+                  h('span', { className: 'dsc-group-count' }, countText(t, group.skills.length, 'skillCount')),
+                  group.projectPath
+                    ? h('span', { className: 'dsc-chip dsc-group-path', title: group.projectPath }, group.projectPath)
+                    : h('span', { className: 'dsc-chip' }, group.source),
+                ),
+                isCollapsed ? null : h('div', { className: 'dsc-list' },
                 h('div', { className: 'dsc-row dsc-row-head', role: 'row' },
                   h('span', { role: 'columnheader' }, t('columnSkill')),
                   h('span', { role: 'columnheader' }, t('modelColumn')),
@@ -922,10 +1032,7 @@ window.__ModuleLoader__.load({
                       skill.description
                         ? h('p', { className: 'dsc-skill-desc', title: skill.description }, skill.description)
                         : null,
-                      h('code', { className: 'dsc-skill-path', title: skill.path }, skill.path),
-                      skill.workspaceTitles && skill.workspaceTitles.length > 0
-                        ? h('span', { className: 'dsc-skill-path' }, skill.workspaceTitles.join(' · '))
-                        : null,
+                      h('code', { className: 'dsc-skill-path', title: skill.path }, displaySkillPath(skill, group.project)),
                     ),
                     h('div', { className: 'dsc-toggle' }, h(Toggle, {
                       checked: skill.modelInvocable !== false,
@@ -947,7 +1054,7 @@ window.__ModuleLoader__.load({
                   )
                 })
               ),
-            )),
+            )}),
 
             h('p', { className: 'dsc-footer-hint' }, t('editHint')),
             h('p', { className: 'dsc-footer-hint' }, t('runtimeNote')),

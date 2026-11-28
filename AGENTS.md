@@ -66,9 +66,11 @@ scripts/probe-local.mjs 对本机真实目录跑一次发现，不开窗口、�
 ```json
 { "ok": true, "generatedAt": "...",
   "roots": [{ "path": "...", "source": "user-dsh", "rank": 400, "exists": true, "isDirectory": true,
-              "workspaces": [{ "cwd": "...", "title": "..." }] }],
+              "workspaces": [{ "cwd": "...", "title": "..." }],
+              "project": { "path": "D:\\repo", "titles": ["..."] } }],
   "skills": [{ "name": "...", "description": "...", "path": "...", "source": "...", "provider": "filesystem",
                "modelInvocable": true, "userInvocable": true, "workspaces": [], "workspaceTitles": [],
+               "project": { "path": "D:\\repo", "titles": ["..."] },
                "rank": 400, "shadowed": false,
                "references": [{ "path": "~/.dsh/skills/leaf/SKILL.md", "exists": true }],
                "referencedBy": ["router-skill"] }],
@@ -90,7 +92,7 @@ scripts/probe-local.mjs 对本机真实目录跑一次发现，不开窗口、�
    - `name` 必须 kebab-case；`description` 必须非空字符串；
    - `disable-model-invocation` / `user-invocable` 只接受 `true/false/yes/no/on/off/1/0`，其它值整条丢弃（与提供器一样，不是"默认允许"）；
    - 失败的条目不会静默消失，会进 `warnings`（页面上只显示一条通用横幅，文案是 `warnRefresh`）。
-4. **合并**：按 `normalizePath(path)` 去重并合并 workspaces；同名冲突按根 rank 标 `shadowed`（页面不渲染这个字段，只在 warnings 里提示）。
+4. **合并**：按 `normalizePath(path)` 去重并合并 workspaces；同名冲突按根 rank 标 `shadowed`（页面不渲染这个字段，只在 warnings 里提示）。项目根由 `collectRoots()` 附上 `project: { path, titles }`（`nearestProjectRoot()` 解析出的仓库根，标题来自注册工作区），技能继承同一个对象；客户端把 `project-dsh`/`project-agents` 按 `project.path` 合成一个「项目 · 标题」组，所以不同仓库的 `.agents/skills` 不会挤在同一节；每个组头左侧有箭头按钮（展开时朝下、收起时朝右，文字只出现在 `aria-label`/`title` 里），折叠状态按 `group.key` 存在 `collapsedGroups` 里，只隐藏该组的技能列表，不影响扫描根和其他组。项目组的每一行用 `displaySkillPath()` 截掉项目根，只显示 `.dsh/skills/...` 或 `.agents/skills/...`（`SKILL.md` 也去掉），完整路径留在 `title` 里；行内不再渲染 `workspaceTitles`。
 5. **写**：`POST /invocation` 只改两个键，保留 BOM/CRLF/注释/正文；路径落在 `.asar` 内时直接 403 `read_only_source`（按路径判断，不按 source）；读内容前同时抓两个版本令牌——提供器的 `fs.stat().version`（给 `fs.writeText` 的 `replaceIfVersion` 用）和 Node 的 `mtime:size`（给没有 `fs` 服务时的回退写用，在 `renameSync` 前再比一次）；任一不一致都返回 `409 stale_file`，不会静默覆盖另一个窗口的改动。回退写用同目录的 `.SKILL.md.dsh-skill-manager-<pid>-<ts>.tmp` 加原子改名，失败时无条件删临时文件。写完发 `fs/observed`（`{kind:'present', version}`，name `edit`）让提供器同步失效，两条写路径都会发：没有 `fs` 服务时用 `{displayPath, targetKey}` 的路径替身，因为监听方只读 `displayPath`。最后读回文件确认，`refreshed` 反映真实结果（不再轮询注册表）。
 6. **引用图**：`scanRouteReferences()` 从每个 `modelInvocable !== false` 的正文里抽技能文件路径——只认 `.dsh`/`.agents` 下的 `skills` 根，以及安装包内的 `app.asar/dsh/skills`（两种根形态对应正则里的两条交替）。`existsSync` 判存续，`app.asar` 内的路径只标 `archive: true` 不算断链（Node 看不见归档内部）。反向索引给每个技能填 `referencedBy`，断链汇总成一条 warning。
    - 正文是**临时载体**：`discover()` 用 `__text` 收一次，扫完立即 `delete`，响应里不能出现正文。

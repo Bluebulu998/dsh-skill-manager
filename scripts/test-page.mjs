@@ -12,9 +12,28 @@ const ARCHIVE_ROOT = 'C:\\demo-install\\resources\\app.asar\\dsh\\skills'
 const inventoryPayload = {
   ok: true,
   generatedAt: '2026-01-01T00:00:00.000Z',
-  workspaces: [{ id: 'w1', path: 'D:\\work', title: 'Demo workspace' }],
+  workspaces: [
+    { id: 'w1', path: 'D:\\work', title: 'Demo workspace' },
+    { id: 'w2', path: 'D:\\other', title: 'Other project' },
+  ],
   roots: [
-    { path: 'D:\\work\\.dsh\\skills', source: 'project-dsh', rank: 100, exists: true, isDirectory: true, workspaceTitle: 'Demo workspace' },
+    {
+      path: 'D:\\work\\.dsh\\skills',
+      source: 'project-dsh',
+      rank: 100,
+      exists: true,
+      isDirectory: true,
+      workspaceTitle: 'Demo workspace',
+      project: { path: 'D:\\work', titles: ['Demo workspace'] },
+    },
+    {
+      path: 'D:\\other\\.agents\\skills',
+      source: 'project-agents',
+      rank: 200,
+      exists: true,
+      isDirectory: true,
+      project: { path: 'D:\\other', titles: ['Other project'] },
+    },
     { path: 'C:\\Users\\demo\\.dsh\\skills', source: 'user-dsh', rank: 400, exists: true, isDirectory: true },
     { path: 'C:\\Users\\demo\\.agents\\skills', source: 'user-agents', rank: 500, exists: false, isDirectory: false },
     {
@@ -36,6 +55,19 @@ const inventoryPayload = {
       userInvocable: true,
       workspaces: ['D:\\work'],
       workspaceTitles: ['Demo workspace'],
+      project: { path: 'D:\\work', titles: ['Demo workspace'] },
+    },
+    {
+      name: 'other-skill',
+      description: 'A second project skill from another repository.',
+      path: 'D:\\other\\.agents\\skills\\other\\SKILL.md',
+      source: 'project-agents',
+      provider: 'filesystem',
+      modelInvocable: true,
+      userInvocable: true,
+      workspaces: ['D:\\other'],
+      workspaceTitles: ['Other project'],
+      project: { path: 'D:\\other', titles: ['Other project'] },
     },
     {
       name: 'quiet-skill',
@@ -234,17 +266,69 @@ if (!rootsList) throw new Error('roots list missing')
 const rootRows = Array.isArray(rootsList.children) ? rootsList.children.map(textOf) : []
 if (!rootRows[0] || !rootRows[0].includes('C:\\Users\\demo\\.dsh\\skills')) throw new Error(`global root is not first: ${rootRows[0]}`)
 const groupSections = find(tree, (node) => node.props && node.props.className === 'dsc-source-group')
-if (groupSections.length !== 3) throw new Error(`expected three source groups, got ${groupSections.length}`)
+if (groupSections.length !== 4) throw new Error(`expected four source groups, got ${groupSections.length}`)
 if (!textOf(groupSections[0]).includes('quiet-skill')) throw new Error('the user group should stay first')
 const projectGroup = groupSections.find((section) => textOf(section).includes('demo-skill'))
 if (!projectGroup) throw new Error('project group missing')
 if (groupSections.indexOf(projectGroup) !== 2) throw new Error('project group should follow the global and bundled groups')
+if (!textOf(projectGroup).includes('项目 · Demo workspace')) throw new Error('project group should be labelled with its project')
+const otherProjectGroup = groupSections.find((section) => textOf(section).includes('other-skill'))
+if (!otherProjectGroup) throw new Error('second project group missing')
+if (groupSections.indexOf(otherProjectGroup) !== 3) throw new Error('each project should get its own group')
+if (textOf(projectGroup).includes('other-skill')) throw new Error('skills from different projects must not share a group')
+if (!textOf(otherProjectGroup).includes('项目 · Other project')) throw new Error('second project group should be labelled with its project')
+if (!textOf(otherProjectGroup).includes('D:\\other')) throw new Error('project group should show its root path')
+
+// Inside a project group the header names the repository, so rows show only
+// the scan root and skill directory that follow it.
+function rowFor(section, name) {
+  return find(section, (node) => node.props && node.props.className === 'dsc-row' && textOf(node).includes(name))[0]
+}
+function pathOf(row) {
+  return find(row, (node) => node.props && node.props.className === 'dsc-skill-path')[0]
+}
+const demoRow = rowFor(projectGroup, 'demo-skill')
+const demoPath = demoRow && pathOf(demoRow)
+if (!demoPath || textOf(demoPath) !== '.dsh\\skills\\demo') throw new Error(`project row path should be relative to the project root, got ${demoPath && textOf(demoPath)}`)
+if (demoPath.props.title !== 'D:\\work\\.dsh\\skills\\demo\\SKILL.md') throw new Error('project row should keep the full path as a tooltip')
+if (textOf(demoRow).includes('Demo workspace')) throw new Error('project row should not repeat the workspace title')
+const otherRow = rowFor(otherProjectGroup, 'other-skill')
+const otherPath = otherRow && pathOf(otherRow)
+if (!otherPath || textOf(otherPath) !== '.agents\\skills\\other') throw new Error(`second project row path should be relative to its own root, got ${otherPath && textOf(otherPath)}`)
+const quietRow = rowFor(groupSections[0], 'quiet-skill')
+const quietPath = quietRow && pathOf(quietRow)
+if (!quietPath || textOf(quietPath) !== 'C:\\Users\\demo\\.dsh\\skills\\quiet\\SKILL.md') throw new Error('non-project rows should keep their full path')
+console.log('ok project rows show project-relative skill paths')
 const archiveGroup = groupSections.find((section) => textOf(section).includes('packaged-skill'))
 if (!archiveGroup || !textOf(archiveGroup).includes('内置')) throw new Error('packaged skill should be grouped as bundled')
 if (!textOf(archiveGroup).includes('位于安装包内，只读')) throw new Error('packaged skill should be marked read-only')
 const archiveRootRow = rootRows.find((row) => row.includes('app.asar'))
 if (!archiveRootRow || !archiveRootRow.includes('内置')) throw new Error('archive root should be labelled bundled')
 console.log('ok page renders skills, global-first roots and source labels, missing roots hidden')
+
+// A group header can collapse its own skill list and expand it again.
+const collapseButton = find(projectGroup, (node) => node.type === 'button' && node.props && node.props['aria-label'] === '收起')[0]
+if (!collapseButton || collapseButton.props['aria-expanded'] !== true) throw new Error('group collapse button missing')
+if (textOf(collapseButton) !== '') throw new Error('collapse toggle should be an arrow, not text')
+if (find(collapseButton, (node) => node.type === 'svg').length !== 1) throw new Error('collapse toggle should render an arrow')
+const openArrow = find(collapseButton, (node) => node.props && node.props.className === 'dsc-group-arrow is-open')
+if (openArrow.length !== 1) throw new Error('expanded group should show an open arrow')
+collapseButton.props.onClick()
+tree = await settle()
+const collapsedGroup = find(tree, (node) => node.props && node.props.className === 'dsc-source-group' && textOf(node).includes('项目 · Demo workspace'))[0]
+if (!collapsedGroup) throw new Error('collapsed project group missing')
+if (textOf(collapsedGroup).includes('demo-skill')) throw new Error('collapsed group should hide its skills')
+if (find(collapsedGroup, (node) => node.props && node.props.className === 'dsc-list').length !== 0) throw new Error('collapsed group should not render a skill list')
+if (!textOf(tree).includes('other-skill')) throw new Error('collapsing one group must not hide the others')
+const expandButton = find(collapsedGroup, (node) => node.type === 'button' && node.props && node.props['aria-label'] === '展开')[0]
+if (!expandButton || expandButton.props['aria-expanded'] !== false) throw new Error('collapsed group should offer an expand button')
+const closedArrow = find(expandButton, (node) => node.props && node.props.className === 'dsc-group-arrow')
+if (closedArrow.length !== 1 || closedArrow[0].props.className.includes('is-open')) throw new Error('collapsed group should show a closed arrow')
+expandButton.props.onClick()
+tree = await settle()
+const expandedGroup = find(tree, (node) => node.props && node.props.className === 'dsc-source-group' && textOf(node).includes('项目 · Demo workspace'))[0]
+if (!expandedGroup || !textOf(expandedGroup).includes('demo-skill')) throw new Error('expanded group should show its skills again')
+console.log('ok groups can be collapsed and expanded')
 
 // The missing-root toggle reveals the absent root on demand.
 const showMissingButton = find(tree, (node) => node.type === 'button'
@@ -281,7 +365,7 @@ if (JSON.parse(saveCall.init.body).modelInvocable !== true) throw new Error('wro
 console.log('ok checkbox toggling saves and updates the row')
 
 const openButtons = find(tree, (node) => node.type === 'button' && node.props.disabled !== true && node.children.some((child) => typeof child === 'string' && child.includes('打开文件夹')))
-if (openButtons.length !== 2) throw new Error(`expected two enabled open-folder buttons, got ${openButtons.length}`)
+if (openButtons.length !== 3) throw new Error(`expected three enabled open-folder buttons, got ${openButtons.length}`)
 openButtons[0].props.onClick()
 tree = await settle()
 const revealCall = calls.find((call) => call.path.endsWith('/reveal'))

@@ -119,6 +119,10 @@ if (!inventory.roots.some((entry) => entry.source === 'custom' && entry.path ===
 if (!inventory.skills.some((skill) => skill.path === archiveFile)) throw new Error('missing packaged skill')
 if (!inventory.warnings.some((warning) => warning.includes('broken.md'))) throw new Error('missing warning for a malformed skill')
 if (!inventory.skills.every((skill) => typeof skill.path === 'string' && skill.path.length > 0)) throw new Error('skills must carry their file paths')
+const projectSkill = inventory.skills.find((skill) => skill.path === projectFile)
+if (!projectSkill || !projectSkill.project || projectSkill.project.path !== workspace) throw new Error('project skills must carry their project root')
+const userSkill = inventory.skills.find((skill) => skill.path === userFile)
+if (!userSkill || userSkill.project !== undefined) throw new Error('user-level skills must not carry a project root')
 console.log('ok inventory lists all roots and skills')
 
 const toggleResponse = await call('/api/dsh-skill-manager/invocation', {

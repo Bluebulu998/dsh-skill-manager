@@ -239,13 +239,22 @@ function collectRoots(scope) {
   const roots = []
   const index = new Map()
 
-  const add = (path, source, workspace) => {
+  // `project` is set only on roots that belong to a registered workspace: the
+  // page groups those skills by repository instead of lumping every project's
+  // `.agents/skills` into one source-wide section.
+  const add = (path, source, workspace, project) => {
     if (typeof path !== 'string' || path.length === 0) return
     const key = normalizePath(path)
     const existing = index.get(key)
     if (existing) {
       if (workspace && !existing.workspaces.some((entry) => entry.cwd === workspace.cwd)) {
         existing.workspaces.push(workspace)
+      }
+      if (project) {
+        if (!existing.project) existing.project = { path: project.path, titles: [] }
+        if (project.title && !existing.project.titles.includes(project.title)) {
+          existing.project.titles.push(project.title)
+        }
       }
       return existing
     }
@@ -258,6 +267,12 @@ function collectRoots(scope) {
       isDirectory: info.isDirectory,
       workspaces: workspace ? [workspace] : [],
     }
+    if (project) {
+      root.project = {
+        path: project.path,
+        titles: project.title ? [project.title] : [],
+      }
+    }
     roots.push(root)
     index.set(key, root)
     return root
@@ -268,8 +283,9 @@ function collectRoots(scope) {
       for (const workspace of workspaces) {
         const projectRoot = nearestProjectRoot(workspace.path)
         const entry = { cwd: workspace.path, title: workspace.title }
-        add(join(projectRoot, '.dsh', 'skills'), 'project-dsh', entry)
-        add(join(projectRoot, '.agents', 'skills'), 'project-agents', entry)
+        const project = { path: projectRoot, title: workspace.title }
+        add(join(projectRoot, '.dsh', 'skills'), 'project-dsh', entry, project)
+        add(join(projectRoot, '.agents', 'skills'), 'project-agents', entry, project)
       }
     }
     for (const custom of config.customSkillDirs) add(custom, 'custom')
@@ -542,6 +558,7 @@ function discover(scope) {
         workspaceTitles: root.workspaces
           .map((workspace) => workspace.title)
           .filter((title) => typeof title === 'string' && title.length > 0),
+        ...(root.project ? { project: { path: root.project.path, titles: [...root.project.titles] } } : {}),
         rank: root.rank,
         __text: skill.text,
       })

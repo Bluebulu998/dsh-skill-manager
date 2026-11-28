@@ -65,10 +65,10 @@ scripts/probe-local.mjs 对本机真实目录跑一次发现，不开窗口、�
 
 ```json
 { "ok": true, "generatedAt": "...",
-  "roots": [{ "path": "...", "source": "user-dsh", "rank": 400, "exists": true, "isDirectory": true,
+  "roots": [{ "path": "...", "displayPath": "~/.dsh/skills", "source": "user-dsh", "rank": 400, "exists": true, "isDirectory": true,
               "workspaces": [{ "cwd": "...", "title": "..." }],
               "project": { "path": "D:\\repo", "titles": ["..."] } }],
-  "skills": [{ "name": "...", "description": "...", "path": "...", "source": "...", "provider": "filesystem",
+  "skills": [{ "name": "...", "description": "...", "path": "...", "rootPath": "...", "rootDisplayPath": "~/.dsh/skills", "source": "...", "provider": "filesystem",
                "modelInvocable": true, "userInvocable": true, "workspaces": [], "workspaceTitles": [],
                "project": { "path": "D:\\repo", "titles": ["..."] },
                "rank": 400, "shadowed": false,
@@ -76,6 +76,8 @@ scripts/probe-local.mjs 对本机真实目录跑一次发现，不开窗口、�
                "referencedBy": ["router-skill"] }],
   "warnings": ["..."] }
 ```
+
+`roots` 仍随 inventory 返回，供服务端 `reveal` 校验和测试使用；页面不再渲染扫描根表格，改为每个分组标题右侧的「打开文件夹」按钮。
 
 ## 4. 数据流
 
@@ -92,13 +94,13 @@ scripts/probe-local.mjs 对本机真实目录跑一次发现，不开窗口、�
    - `name` 必须 kebab-case；`description` 必须非空字符串；
    - `disable-model-invocation` / `user-invocable` 只接受 `true/false/yes/no/on/off/1/0`，其它值整条丢弃（与提供器一样，不是"默认允许"）；
    - 失败的条目不会静默消失，会进 `warnings`（页面上只显示一条通用横幅，文案是 `warnRefresh`）。
-4. **合并**：按 `normalizePath(path)` 去重并合并 workspaces；同名冲突按根 rank 标 `shadowed`（页面不渲染这个字段，只在 warnings 里提示）。项目根由 `collectRoots()` 附上 `project: { path, titles }`（`nearestProjectRoot()` 解析出的仓库根，标题来自注册工作区），技能继承同一个对象；客户端把 `project-dsh`/`project-agents` 按 `project.path` 合成一个「项目 · 标题」组，所以不同仓库的 `.agents/skills` 不会挤在同一节；每个组头左侧有箭头按钮（展开时朝下、收起时朝右，文字只出现在 `aria-label`/`title` 里），折叠状态按 `group.key` 存在 `collapsedGroups` 里，只隐藏该组的技能列表，不影响扫描根和其他组。项目组的每一行用 `displaySkillPath()` 截掉项目根，只显示 `.dsh/skills/...` 或 `.agents/skills/...`（`SKILL.md` 也去掉），完整路径留在 `title` 里；行内不再渲染 `workspaceTitles`。
+4. **合并**：按 `normalizePath(path)` 去重并合并 workspaces；同名冲突按根 rank 标 `shadowed`（页面不渲染这个字段，只在 warnings 里提示）。项目根由 `collectRoots()` 附上 `project: { path, titles }`（`nearestProjectRoot()` 解析出的仓库根，标题来自注册工作区），技能继承同一个对象；客户端把 `project-dsh`/`project-agents` 按 `project.path` 合成一个「项目 · 标题」组，所以不同仓库的 `.agents/skills` 不会挤在同一节；每个组头左侧有箭头按钮（展开时朝下、收起时朝右，文字只出现在 `aria-label`/`title` 里），折叠状态按 `group.key` 存在 `collapsedGroups` 里，只隐藏该组的技能列表，不影响扫描根和其他组。组头的灰色标签现在是完整目录而不是 `source`：项目组显示 `project.path`，其他组显示扫描根的绝对路径（不套 `~`），多根自定义分组显示第一个根并附 `+N`、`title` 列出全部根。行内路径仍用 `displaySkillPath()` 按原基准计算：项目组相对仓库根，保留 `.dsh/skills/...` 或 `.agents/skills/...`；非项目组相对主目录，主目录缩成 `~`（`rootDisplayPath`，由 `shortenHome()` 计算）。完整路径挂在 `title` 上，行内不渲染 `workspaceTitles`。
 5. **写**：`POST /invocation` 只改两个键，保留 BOM/CRLF/注释/正文；路径落在 `.asar` 内时直接 403 `read_only_source`（按路径判断，不按 source）；读内容前同时抓两个版本令牌——提供器的 `fs.stat().version`（给 `fs.writeText` 的 `replaceIfVersion` 用）和 Node 的 `mtime:size`（给没有 `fs` 服务时的回退写用，在 `renameSync` 前再比一次）；任一不一致都返回 `409 stale_file`，不会静默覆盖另一个窗口的改动。回退写用同目录的 `.SKILL.md.dsh-skill-manager-<pid>-<ts>.tmp` 加原子改名，失败时无条件删临时文件。写完发 `fs/observed`（`{kind:'present', version}`，name `edit`）让提供器同步失效，两条写路径都会发：没有 `fs` 服务时用 `{displayPath, targetKey}` 的路径替身，因为监听方只读 `displayPath`。最后读回文件确认，`refreshed` 反映真实结果（不再轮询注册表）。
 6. **引用图**：`scanRouteReferences()` 从每个 `modelInvocable !== false` 的正文里抽技能文件路径——只认 `.dsh`/`.agents` 下的 `skills` 根，以及安装包内的 `app.asar/dsh/skills`（两种根形态对应正则里的两条交替）。`existsSync` 判存续，`app.asar` 内的路径只标 `archive: true` 不算断链（Node 看不见归档内部）。反向索引给每个技能填 `referencedBy`，断链汇总成一条 warning。
    - 正文是**临时载体**：`discover()` 用 `__text` 收一次，扫完立即 `delete`，响应里不能出现正文。
    - **disabled 技能的正文不算证据**（`modelInvocable === false` 直接跳过）：模型发现不了的路由不构成路由；用户点名调用属于例外场景，不值得为它建图。
    - 引用图只覆盖技能正文里的路径，`design-library/INDEX.md` 这类**库外索引文件的路径不算**——那需要另一个 lint。
-7. **打开目录**：`POST /reveal` 校验路径确实是当前根 → `openFolder()`。
+7. **打开目录**：`POST /reveal` 只接受两种目标——当前扫描根本身，或某个项目根（`roots[].project.path`，即项目分组按钮打开的位置）；路径先 `normalizePath()` 比对，再 `statDirectory()` 判存在，`.asar` 路径直接 422 → `openFolder()`。
 
 ## 5. 必须知道的坑（都是踩过的）
 
@@ -107,8 +109,8 @@ scripts/probe-local.mjs 对本机真实目录跑一次发现，不开窗口、�
 3. **`windowsHide: true` 会连 Explorer 文件夹窗口一起隐藏**（`SW_HIDE`），表现就是"点了没反应"。打开目录必须保持可见窗口。
 4. **Explorer 按逗号/等号拆命令行**，直接传原始路径可能打开别的东西且不报错；必须用 `pathToFileURL(..., { windows:true })` 编码，把非 ASCII 转义还原、`,`/`=` 转义。
 5. **`.asar` 里的目录打不开**：宿主返回 `422 unsupported_root`，客户端按钮直接禁用。
-6. **页面排序 ≠ 提供器优先级。** 客户端用 `SOURCE_DISPLAY`（全局在前：user-dsh、user-agents、custom、bundled，然后 project-*），服务端用 `SOURCE_RANKS` 按提供器 rank 返回；改顺序要同时改这两处，否则根列表和技能分组顺序会不一致。
-7. **不存在的根默认隐藏**，`missingRootCount` > 0 时才出现「显示不存在的目录 (N)」开关。
+6. **页面排序 ≠ 提供器优先级。** 客户端用 `SOURCE_DISPLAY`（全局在前：user-dsh、user-agents、custom、bundled，然后 project-*），服务端用 `SOURCE_RANKS` 按提供器 rank 返回；改顺序要同时改这两处，否则分组顺序会不一致。
+7. **扫描根表格已删除。** inventory 仍返回 `roots`（`reveal` 校验和测试依赖它），但页面不再渲染。缺失根因此没有专用视图：分组只来自确实有技能的根，空根/不存在根点不到。每个分组标题右侧的「打开文件夹」按钮，项目组用 `project.path`，其他组用技能的 `rootPath` 字段（服务端新增，不要删；`rootDisplayPath` 只用于显示，缺失时回退完整路径）。旧宿主没有 `rootPath` 时客户端用 `scanRootOf()` 从技能文件路径兜底。
 8. **轻量 frontmatter 解析不是完整 YAML。** 锚点、把 `name` 写成嵌套结构、引号形式的键等边缘写法可能和提供器判断不同。遇到"页面不显示但模型能看到"的技能，先怀疑这里。
 9. **页面文案在两处**：`client.js` 的 `ZH`/`EN` 字典，以及 `locale/*.json` 的包元数据。改文案改前者。
 10. **别根据 GUI 端口/历史 URL 做判断**；每次启动都变。
@@ -153,12 +155,12 @@ $env:ELECTRON_NO_ASAR = '1'   # 必须：asar 的 fs 包装层会把 test-host �
 & $env:DSH_NODE_EXECUTABLE "$p\scripts\build.mjs"
 ```
 
-- `test-host`：路由注册、扫描结果（含 asar 自定义根）、写 frontmatter、asar 路径 403、未知技能路径 404、打开目录拒绝非根路径。
+- `test-host`：路由注册、扫描结果（含 asar 自定义根与 `rootPath`/`project` 字段）、写 frontmatter、asar 路径 403、未知技能路径 404、打开目录拒绝不属于当前扫描根或项目根的路径。
 - `test-fallback`：没有 `fs` 服务时的 Node 回退写——写入成功且发 `fs/observed`（带技能路径）、并发改动返回 `409 stale_file` 且不覆盖、失败/成功都不留 `.tmp`。
 - `test-references`：引用图——路由技能的每条引用带 `path`/`exists`（asar 内的带 `archive`）、disabled 正文不算证据、`referencedBy` 跨可见性反向索引、断链汇总成一条 warning 且 asar 引用不计入、响应里不带正文。
 - `test-frontmatter`：改写逻辑（CRLF、带引号的键、缺失/非法 frontmatter、恢复默认）。
 - `test-client`：槽位注册、locale、卸载时的 panel 释放。
-- `test-page`：最小 React 运行时渲染页面，覆盖全局优先排序、缺失根默认隐藏/按需展开、asar 根按「内置」分组且开关禁用、勾选保存、打开目录路由。
+- `test-page`：最小 React 运行时渲染页面，覆盖全局分组优先、按项目分组、组头完整目录标签、项目/全局行内路径、折叠箭头、每组右侧的打开文件夹按钮（asar 组禁用）、勾选保存。
 - 想只看扫描结果不打页面：`& $env:DSH_NODE_EXECUTABLE "$p\scripts\probe-local.mjs" "D:\某个工作区"`。
 
 注意：`test-frontmatter` 按 LF 标记从 `index.js` 里切函数，脚本已把源文本的 `\r\n` 规范化；改 `index.js` 的分节横幅（`/* File access ... */`）会同时破掉它的定位，改完跑一遍 `npm test`。
@@ -167,7 +169,7 @@ $env:ELECTRON_NO_ASAR = '1'   # 必须：asar 的 fs 包装层会把 test-host �
 
 - 只显示文件系统里的技能；用 `ctx.skills.register()` 注册的运行时技能不出现，随包分发但由插件注册的内置技能（office、visualize 等）同样看不到。
 - 同名覆盖只标记不隐藏；`shadowed` 字段没进 UI。
-- 扫描根只读；增删改根要改预设，页面不提供。
+- 扫描根只读；增删改根要改预设，页面不提供，也不再单独列出扫描根（打开文件夹按钮以分组为单位）。
 - 不解析 `metadata`、不支持把 `name`/`description` 写成非标量。
 - 打开目录只支持 Windows（代码里有 darwin/linux 分支但没有在真机验证）。
 - 有 git 仓库（2026-11-28 初始化，分支 `master`）；改前 commit，`git diff` 就是 review。仓库只收本目录，不要把 `node_modules`、`dist` 或 profile 文件提交进来。
@@ -175,6 +177,6 @@ $env:ELECTRON_NO_ASAR = '1'   # 必须：asar 的 fs 包装层会把 test-host �
 ## 9. 下一步可能的方向
 
 1. 把 `shadowed` 做成可见徽标并支持按工作区过滤（现在多工作区时同名技能只是被提示）。
-2. 扫描根支持"复制路径"，以及只读模式下显示配置来源（预设 id）。
+2. 增加分组级的批量收起 / 展开，以及可选的按项目过滤。
 3. Windows 之外验证 `open` / `xdg-open` 分支。
 4. 若 DSH 提供 scope-aware 的 skills 读取入口，可替换自研扫描，去掉解析差异。

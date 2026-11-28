@@ -57,22 +57,55 @@ window.__ModuleLoader__.load({
       return leaf.length > 0 ? leaf : project.path
     }
 
-    // The group header already names the project, so a project row only needs
-    // the scan root and skill directory that follow it. Keep the full path as
-    // the element's tooltip.
+    // The group header names the base (a project or a global root), so rows only
+    // show what follows it. Global roots under the home directory arrive as
+    // `~/.dsh/skills`; the absolute path stays in the element's tooltip.
+    function relativePathOf(full, base) {
+      const normalizedFull = full.replace(/\\/g, '/')
+      const normalizedBase = base.replace(/\\/g, '/').replace(/\/+$/, '')
+      const prefix = `${normalizedBase.toLowerCase()}/`
+      if (!normalizedFull.toLowerCase().startsWith(prefix)) return undefined
+      return normalizedFull.slice(prefix.length)
+    }
+
+    function stripSkillFile(relative, separator) {
+      let value = relative.replace(/\//g, separator)
+      if (value.toLowerCase().endsWith(`${separator}skill.md`)) {
+        value = value.slice(0, -(separator.length + 'SKILL.md'.length))
+      }
+      return value
+    }
+
     function displaySkillPath(skill, project) {
       const full = skill.path
-      if (!project || typeof project.path !== 'string' || project.path.length === 0) return full
-      const normalizedFull = full.replace(/\\/g, '/')
-      const normalizedBase = project.path.replace(/\\/g, '/').replace(/\/+$/, '')
-      const prefix = `${normalizedBase.toLowerCase()}/`
-      if (!normalizedFull.toLowerCase().startsWith(prefix)) return full
       const separator = full.includes('\\') ? '\\' : '/'
-      let relative = normalizedFull.slice(prefix.length).replace(/\//g, separator)
-      if (relative.toLowerCase().endsWith(`${separator}skill.md`)) {
-        relative = relative.slice(0, -(separator.length + 'SKILL.md'.length))
+      if (project && typeof project.path === 'string' && project.path.length > 0) {
+        const relative = relativePathOf(full, project.path)
+        return relative === undefined ? full : stripSkillFile(relative, separator)
       }
-      return relative
+      if (typeof skill.rootPath === 'string' && skill.rootPath.length > 0) {
+        const relative = relativePathOf(full, skill.rootPath)
+        if (relative !== undefined) {
+          const prefix = typeof skill.rootDisplayPath === 'string' && skill.rootDisplayPath.length > 0
+            ? skill.rootDisplayPath
+            : skill.rootPath
+          const prefixSeparator = prefix.includes('\\') ? '\\' : '/'
+          return stripSkillFile(`${prefix.replace(/[\\/]+$/, '')}${prefixSeparator}${relative}`, prefixSeparator)
+        }
+      }
+      return full
+    }
+
+    // A host from before `rootPath` was added still yields enough information to
+    // open the folder of a non-project group: derive the scan root from the file.
+    function scanRootOf(skillPath) {
+      const normalized = skillPath.replace(/\\/g, '/')
+      const index = normalized.lastIndexOf('/')
+      if (index <= 0) return undefined
+      const parent = normalized.slice(0, index)
+      if (normalized.slice(index + 1).toLowerCase() !== 'skill.md') return parent
+      const parentIndex = parent.lastIndexOf('/')
+      return parentIndex <= 0 ? undefined : parent.slice(0, parentIndex)
     }
 
     // The two invocation keys are the whole policy surface, so they also define
@@ -94,14 +127,7 @@ window.__ModuleLoader__.load({
       subtitle: '按来源查看当前会被扫描到的技能。勾选会直接改写对应 SKILL.md 的 frontmatter，保存后立即生效；只列出有磁盘 SKILL.md 的本地技能。',
       refresh: '重新扫描',
       refreshing: '扫描中…',
-      rootsTitle: '扫描根目录',
-      rootsHint: '只读展示 · 由当前的本地技能提供器决定',
-      showMissing: '显示不存在的目录',
-      hideMissing: '隐藏不存在的目录',
-      noRoots: '没有可用的扫描根目录',
       rootArchive: '位于安装包内，无法在文件管理器中打开',
-      rootExists: '存在',
-      missing: '不存在',
       openFolder: '打开文件夹',
       opening: '打开中…',
       editHint: '勾选即改写文件；取消勾选会移除对应的限制字段。',
@@ -129,7 +155,6 @@ window.__ModuleLoader__.load({
       loadFailed: '读取技能列表失败',
       refreshPending: '已保存。技能列表的刷新稍有延迟，模型将在下一次扫描后看到新状态。',
       skillCount: '个技能',
-      rootsCount: '个根目录',
       sourceLabel: '来源',
       groupProject: '项目',
       collapseGroup: '收起',
@@ -151,8 +176,8 @@ window.__ModuleLoader__.load({
       'error.frontmatter_missing': '该技能文件没有 YAML frontmatter。',
       'error.frontmatter_invalid': '改写后 frontmatter 缺少 name 或 description。',
       'error.read_only_source': '该内置技能位于只读安装目录，不能改写。',
-      'error.unknown_root': '该目录不是当前的扫描根目录。',
-      'error.missing_root': '该扫描根目录不存在。',
+      'error.unknown_root': '该目录不是当前的技能扫描根或项目目录。',
+      'error.missing_root': '该目录不存在。',
       'error.unsupported_root': '该目录在安装包内，无法用文件管理器打开。',
       'error.reveal_failed': '无法打开文件夹。',
     }
@@ -163,14 +188,7 @@ window.__ModuleLoader__.load({
       subtitle: 'Browse the skills the local scan currently exposes, grouped by source. Ticking a box rewrites that skill’s SKILL.md frontmatter and takes effect immediately; only local skills with an on-disk SKILL.md are listed.',
       refresh: 'Rescan',
       refreshing: 'Scanning…',
-      rootsTitle: 'Scan roots',
-      rootsHint: 'Read-only · decided by the active local skill provider',
-      showMissing: 'Show missing roots',
-      hideMissing: 'Hide missing roots',
-      noRoots: 'No usable scan roots',
       rootArchive: 'Inside the install archive; cannot open in the file manager',
-      rootExists: 'Present',
-      missing: 'Missing',
       openFolder: 'Open folder',
       opening: 'Opening…',
       editHint: 'Ticking rewrites the file; clearing removes the corresponding restriction key.',
@@ -198,7 +216,6 @@ window.__ModuleLoader__.load({
       loadFailed: 'Could not read the skill list',
       refreshPending: 'Saved. The list refresh is slightly delayed; the model will see the new state after the next scan.',
       skillCount: 'skills',
-      rootsCount: 'roots',
       sourceLabel: 'Source',
       groupProject: 'Project',
       collapseGroup: 'Collapse',
@@ -220,8 +237,8 @@ window.__ModuleLoader__.load({
       'error.frontmatter_missing': 'This skill file has no YAML frontmatter.',
       'error.frontmatter_invalid': 'The rewritten frontmatter no longer has a name and description.',
       'error.read_only_source': 'This bundled skill lives in a read-only install and cannot be rewritten.',
-      'error.unknown_root': 'That directory is not a current scan root.',
-      'error.missing_root': 'That scan root does not exist.',
+      'error.unknown_root': 'That directory is not a current skill scan root or project folder.',
+      'error.missing_root': 'That directory does not exist.',
       'error.unsupported_root': 'That directory is inside the install archive and cannot be opened in the file manager.',
       'error.reveal_failed': 'Could not open the folder.',
     }
@@ -316,30 +333,6 @@ window.__ModuleLoader__.load({
   font-size: 13px;
 }
 .dsc-error .dsc-btn { margin-left: auto; }
-.dsc-card {
-  margin-bottom: 24px;
-  border: 0.5px solid var(--dsw-alias-border-l2);
-  border-radius: var(--dsw-radius-lg);
-  background: var(--dsw-alias-bg-layer-1);
-  overflow: hidden;
-}
-.dsc-card-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 14px 16px;
-  border-bottom: 0.5px solid var(--dsw-alias-border-l2);
-  background: var(--dsw-alias-bg-module-platform);
-}
-.dsc-card-head-text { min-width: 0; }
-.dsc-roots-empty { margin: 0; padding: 12px 16px; }
-.dsc-card-head h2 {
-  margin: 0;
-  font-size: 14px;
-  line-height: 22px;
-  font-weight: 500;
-}
 .dsc-hint {
   display: block;
   margin-top: 2px;
@@ -347,38 +340,6 @@ window.__ModuleLoader__.load({
   font-size: 12px;
   line-height: 18px;
 }
-.dsc-roots { margin: 0; padding: 0; list-style: none; }
-.dsc-root {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 10px 16px;
-  border-bottom: 0.5px solid var(--dsw-alias-border-l2);
-}
-.dsc-root:last-child { border-bottom: 0; }
-.dsc-source-pill {
-  flex: none;
-  padding: 1px 8px;
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 10%, transparent);
-  color: var(--dsw-alias-state-business-primary);
-  font-size: 11px;
-  line-height: 18px;
-  white-space: nowrap;
-}
-.dsc-root-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.dsc-path {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--dsw-alias-label-secondary);
-  font-family: var(--dsw-font-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
-  font-size: 12px;
-}
-.dsc-root-state { flex: none; font-size: 12px; color: var(--dsw-alias-label-tertiary); }
-.dsc-root-state.is-ok { color: var(--dsw-alias-label-secondary); }
-.dsc-root-state.is-missing { color: var(--dsw-alias-state-error-primary); }
 .dsc-source-group { margin-bottom: 24px; }
 .dsc-group-head {
   display: flex;
@@ -565,6 +526,13 @@ window.__ModuleLoader__.load({
 }
 .dsc-group-arrow { transition: transform 120ms ease; }
 .dsc-group-arrow.is-open { transform: rotate(90deg); }
+.dsc-group-open { flex: none; margin-left: auto; }
+.dsc-group-error {
+  margin: 0 4px 8px;
+  color: var(--dsw-alias-state-error-primary);
+  font-size: 12px;
+  line-height: 18px;
+}
 @media (max-width: 640px) {
   .dsc-content { padding-inline: 16px; }
   .dsc-row { grid-template-columns: minmax(0, 1fr) 84px 84px; }
@@ -688,7 +656,6 @@ window.__ModuleLoader__.load({
       const [rowErrors, setRowErrors] = React.useState({})
       const [revealPending, setRevealPending] = React.useState({})
       const [revealErrors, setRevealErrors] = React.useState({})
-      const [showMissing, setShowMissing] = React.useState(false)
       const [visibility, setVisibility] = React.useState('all')
       const [collapsedGroups, setCollapsedGroups] = React.useState({})
       const alive = React.useRef(true)
@@ -773,24 +740,24 @@ window.__ModuleLoader__.load({
         }
       }, [t])
 
-      const reveal = React.useCallback(async (root) => {
-        setRevealPending((current) => ({ ...current, [root.path]: true }))
+      const reveal = React.useCallback(async (path) => {
+        setRevealPending((current) => ({ ...current, [path]: true }))
         setRevealErrors((current) => {
-          if (current[root.path] === undefined) return current
+          if (current[path] === undefined) return current
           const next = { ...current }
-          delete next[root.path]
+          delete next[path]
           return next
         })
         try {
-          await apiCall(REVEAL_PATH, { method: 'POST', body: JSON.stringify({ path: root.path }) })
+          await apiCall(REVEAL_PATH, { method: 'POST', body: JSON.stringify({ path }) })
         } catch (error) {
           if (!alive.current) return
-          setRevealErrors((current) => ({ ...current, [root.path]: errorText(t, error && error.code ? error.code : 'generic') }))
+          setRevealErrors((current) => ({ ...current, [path]: errorText(t, error && error.code ? error.code : 'generic') }))
         } finally {
           if (alive.current) {
             setRevealPending((current) => {
               const next = { ...current }
-              delete next[root.path]
+              delete next[path]
               return next
             })
           }
@@ -812,35 +779,56 @@ window.__ModuleLoader__.load({
               source,
               project: projectKey ? project : undefined,
               projectPath: projectKey ? project.path : undefined,
+              openPath: projectKey ? project.path : undefined,
+              roots: new Map(),
               label: projectKey ? `${t('groupProject')} · ${projectTitleOf(project)}` : sourceLabel(t, source),
               rank: projectKey ? displayRank('project-dsh') : displayRank(source),
               skills: [],
             })
           }
-          map.get(key).skills.push(skill)
+          const group = map.get(key)
+          group.skills.push(skill)
+          // Every source group opens and labels its scan root; a project group
+          // opens the repository itself, which is the parent of both skill roots.
+          // The fallback keeps both working against an older host payload.
+          if (!projectKey) {
+            const rootPath = typeof skill.rootPath === 'string' && skill.rootPath.length > 0
+              ? skill.rootPath
+              : scanRootOf(skill.path)
+            if (typeof rootPath === 'string' && rootPath.length > 0) {
+              const rootKey = rootPath.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
+              if (!group.roots.has(rootKey)) {
+                group.roots.set(rootKey, { path: rootPath })
+              }
+              if (group.openPath === undefined) group.openPath = rootPath
+            }
+          }
         }
         return [...map.values()]
-          .map((group) => ({
-            ...group,
-            skills: group.skills.slice().sort((left, right) => left.name.localeCompare(right.name)),
-          }))
+          .map((group) => {
+            const roots = [...group.roots.values()]
+            // The chip is the concrete directory: the repository for project
+            // groups and the scan root for everything else.
+            const headerPath = group.projectPath || (roots.length === 0
+              ? undefined
+              : roots.length === 1 ? roots[0].path : `${roots[0].path} +${roots.length - 1}`)
+            const headerTitle = group.projectPath || roots.map((root) => root.path).join('\n')
+            return {
+              key: group.key,
+              source: group.source,
+              project: group.project,
+              openPath: group.openPath,
+              label: group.label,
+              rank: group.rank,
+              headerPath,
+              headerTitle: headerTitle || headerPath,
+              skills: group.skills.slice().sort((left, right) => left.name.localeCompare(right.name)),
+            }
+          })
           .sort((left, right) => left.rank - right.rank
             || left.label.localeCompare(right.label)
             || left.key.localeCompare(right.key))
       }, [data, t, visibility])
-
-      const roots = React.useMemo(() => {
-        if (data === null) return []
-        return (data.roots || []).slice().sort((left, right) => displayRank(effectiveSource(left.source, left.path)) - displayRank(effectiveSource(right.source, right.path))
-          || left.rank - right.rank
-          || left.path.localeCompare(right.path))
-      }, [data])
-
-      const missingRootCount = React.useMemo(
-        () => roots.filter((root) => !root.exists || !root.isDirectory).length,
-        [roots],
-      )
-      const visibleRoots = showMissing ? roots : roots.filter((root) => root.exists && root.isDirectory)
 
       const warningText = data && Array.isArray(data.warnings) && data.warnings.length > 0
         ? t('warnRefresh')
@@ -903,59 +891,6 @@ window.__ModuleLoader__.load({
               )
               : null,
 
-            data !== null
-              ? h('section', { className: 'dsc-card' },
-                h('div', { className: 'dsc-card-head' },
-                  h('div', { className: 'dsc-card-head-text' },
-                    h('h2', null, t('rootsTitle')),
-                    h('span', { className: 'dsc-hint' }, t('rootsHint')),
-                  ),
-                  missingRootCount > 0
-                    ? h('button', {
-                      type: 'button',
-                      className: 'dsc-btn dsc-btn-quiet',
-                      'aria-pressed': showMissing,
-                      onClick: () => setShowMissing((current) => !current),
-                    }, showMissing
-                      ? `${t('hideMissing')} (${missingRootCount})`
-                      : `${t('showMissing')} (${missingRootCount})`)
-                    : null,
-                ),
-                visibleRoots.length === 0
-                  ? h('p', { className: 'dsc-hint dsc-roots-empty' }, t('noRoots'))
-                  : h('ul', { className: 'dsc-roots' },
-                    visibleRoots.map((root) => {
-                      const present = root.exists && root.isDirectory
-                      const archived = isArchivePath(root.path)
-                      return h('li', { key: root.path, className: 'dsc-root' },
-                        h('span', { className: 'dsc-source-pill' }, sourceLabel(t, effectiveSource(root.source, root.path))),
-                        h('div', { className: 'dsc-root-main' },
-                          h('code', { className: 'dsc-path', title: root.path }, root.path),
-                          root.workspaceTitle
-                            ? h('span', { className: 'dsc-hint' }, root.workspaceTitle)
-                            : null,
-                          archived
-                            ? h('span', { className: 'dsc-hint' }, t('rootArchive'))
-                            : null,
-                          revealErrors[root.path]
-                            ? h('span', { className: 'dsc-row-detail' }, revealErrors[root.path])
-                            : null,
-                        ),
-                        h('span', {
-                          className: `dsc-root-state ${present ? 'is-ok' : 'is-missing'}`,
-                        }, present ? t('rootExists') : t('missing')),
-                        h('button', {
-                          type: 'button',
-                          className: 'dsc-btn dsc-btn-quiet',
-                          disabled: !present || archived || revealPending[root.path] === true,
-                          onClick: () => { void reveal(root) },
-                        }, revealPending[root.path] === true ? t('opening') : t('openFolder')),
-                      )
-                    }),
-                  ),
-              )
-              : null,
-
             warningText !== null
               ? h('p', { className: 'dsc-hint', role: 'status' }, warningText)
               : null,
@@ -969,6 +904,7 @@ window.__ModuleLoader__.load({
 
             groups.map((group) => {
               const isCollapsed = collapsedGroups[group.key] === true
+              const archivedGroup = group.openPath ? isArchivePath(group.openPath) : false
               return h('section', { key: group.key, className: 'dsc-source-group' },
                 h('div', { className: 'dsc-group-head' },
                   h('button', {
@@ -992,10 +928,22 @@ window.__ModuleLoader__.load({
                   }, h('path', { d: 'M6 3l5 5-5 5' }))),
                   h('h2', null, group.label),
                   h('span', { className: 'dsc-group-count' }, countText(t, group.skills.length, 'skillCount')),
-                  group.projectPath
-                    ? h('span', { className: 'dsc-chip dsc-group-path', title: group.projectPath }, group.projectPath)
+                  group.headerPath
+                    ? h('span', { className: 'dsc-chip dsc-group-path', title: group.headerTitle || group.headerPath }, group.headerPath)
                     : h('span', { className: 'dsc-chip' }, group.source),
+                  group.openPath
+                    ? h('button', {
+                      type: 'button',
+                      className: 'dsc-btn dsc-btn-quiet dsc-group-open',
+                      disabled: archivedGroup || revealPending[group.openPath] === true,
+                      title: archivedGroup ? t('rootArchive') : group.openPath,
+                      onClick: () => { void reveal(group.openPath) },
+                    }, revealPending[group.openPath] === true ? t('opening') : t('openFolder'))
+                    : null,
                 ),
+                revealErrors[group.openPath]
+                  ? h('p', { className: 'dsc-group-error', role: 'alert' }, revealErrors[group.openPath])
+                  : null,
                 isCollapsed ? null : h('div', { className: 'dsc-list' },
                 h('div', { className: 'dsc-row dsc-row-head', role: 'row' },
                   h('span', { role: 'columnheader' }, t('columnSkill')),

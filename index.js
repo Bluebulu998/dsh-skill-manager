@@ -6,7 +6,7 @@
  *   grouped by scan source, plus the scan roots themselves;
  * - POST invocation: rewrite one skill's `SKILL.md` frontmatter so the
  *   filesystem skill provider rescans it immediately;
- * - POST reveal: open one displayed scan root in the OS file manager.
+ * - POST reveal: open a scan root or a project root in the OS file manager.
  *
  * The page edits only what the local filesystem provider already scans. It
  * never registers skills, changes configuration, or writes outside a root the
@@ -19,7 +19,7 @@ import { spawn } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
-import { basename, dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 /** Stable plugin name used by Cordis diagnostics. */
@@ -77,6 +77,20 @@ function expandHome(value) {
   if (value === '~') return homedir()
   if (value.startsWith('~/') || value.startsWith('~\\')) return join(homedir(), value.slice(2))
   return value
+}
+
+/**
+ * Display-only shortening for roots under the user's home: the page shows
+ * `~/.dsh/skills` instead of the full profile path, while tooltips keep the
+ * absolute path and every filesystem operation still uses the real one.
+ */
+function shortenHome(value) {
+  const home = resolve(homedir())
+  const normalizedHome = normalizePath(home)
+  const normalizedValue = normalizePath(value)
+  if (normalizedValue === normalizedHome) return '~'
+  if (!normalizedValue.startsWith(`${normalizedHome}${sep}`)) return value
+  return `~${value.slice(home.length)}`
 }
 
 function errorMessage(error) {
@@ -261,6 +275,7 @@ function collectRoots(scope) {
     const info = statDirectory(path)
     const root = {
       path,
+      displayPath: shortenHome(path),
       source,
       rank: SOURCE_RANKS[source] ?? 999,
       exists: info.exists,
@@ -550,6 +565,8 @@ function discover(scope) {
         description: skill.description,
         ...(skill.whenToUse ? { whenToUse: skill.whenToUse } : {}),
         path: skill.file,
+        rootPath: root.path,
+        rootDisplayPath: root.displayPath,
         source: root.source,
         provider: 'filesystem',
         modelInvocable: skill.modelInvocable,
@@ -1027,12 +1044,21 @@ async function handleReveal(scope, request) {
   const inventory = await readInventory(scope)
   if (inventory.error) return inventory.error
   const root = inventory.value.roots.find((entry) => normalizePath(entry.path) === key)
-  if (!root) return failure(403, 'unknown_root', 'That folder is not a current skill scan root.')
-  if (!root.isDirectory) return failure(404, 'missing_root', 'That scan root does not exist on this machine.')
-  if (isArchivePath(root.path)) {
+  // A project group opens the repository root, which is the parent of its two
+  // skill roots and is not itself listed as a scan root.
+  const project = root ? undefined : inventory.value.roots
+    .map((entry) => entry.project)
+    .find((entry) => entry && normalizePath(entry.path) === key)
+  const target = root ? root.path : project?.path
+  if (typeof target !== 'string' || target.length === 0) {
+    return failure(403, 'unknown_root', 'That folder is not a current skill scan root or project folder.')
+  }
+  const info = root ? { isDirectory: root.isDirectory } : statDirectory(target)
+  if (!info.isDirectory) return failure(404, 'missing_root', 'That folder does not exist on this machine.')
+  if (isArchivePath(target)) {
     return failure(422, 'unsupported_root', 'A directory inside the installation archive cannot be opened in the file manager.')
   }
-  const result = await openFolder(scope, root.path)
+  const result = await openFolder(scope, target)
   return result.ok ? jsonResponse(200, { ok: true }) : failure(500, result.code, result.message)
 }
 

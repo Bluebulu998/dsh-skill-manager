@@ -121,6 +121,8 @@ if (!inventory.warnings.some((warning) => warning.includes('broken.md'))) throw 
 if (!inventory.skills.every((skill) => typeof skill.path === 'string' && skill.path.length > 0)) throw new Error('skills must carry their file paths')
 const projectSkill = inventory.skills.find((skill) => skill.path === projectFile)
 if (!projectSkill || !projectSkill.project || projectSkill.project.path !== workspace) throw new Error('project skills must carry their project root')
+if (projectSkill.rootPath !== join(workspace, '.dsh', 'skills')) throw new Error('project skills must carry their scan root')
+if (typeof projectSkill.rootDisplayPath !== 'string' || projectSkill.rootDisplayPath.length === 0) throw new Error('skills must carry their display root')
 const userSkill = inventory.skills.find((skill) => skill.path === userFile)
 if (!userSkill || userSkill.project !== undefined) throw new Error('user-level skills must not carry a project root')
 console.log('ok inventory lists all roots and skills')

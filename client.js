@@ -346,6 +346,7 @@ window.__ModuleLoader__.load({
   align-items: baseline;
   gap: 8px;
   padding: 0 4px 8px;
+  cursor: pointer;
 }
 .dsc-group-head h2 {
   margin: 0;
@@ -519,7 +520,10 @@ window.__ModuleLoader__.load({
   color: var(--dsw-alias-label-tertiary);
   cursor: pointer;
 }
-.dsc-group-toggle:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-secondary); }
+.dsc-group-head:hover .dsc-group-toggle {
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-secondary);
+}
 .dsc-group-toggle:focus-visible {
   outline: 2px solid var(--dsw-alias-state-business-primary);
   outline-offset: 2px;
@@ -906,7 +910,18 @@ window.__ModuleLoader__.load({
               const isCollapsed = collapsedGroups[group.key] === true
               const archivedGroup = group.openPath ? isArchivePath(group.openPath) : false
               return h('section', { key: group.key, className: 'dsc-source-group' },
-                h('div', { className: 'dsc-group-head' },
+                h('div', {
+                  className: 'dsc-group-head',
+                  // The whole header row is the hit area, not just the arrow:
+                  // clicking the title, count or directory chip collapses the
+                  // group. Buttons inside the row (arrow, open folder) keep
+                  // their own behaviour — their clicks are ignored here.
+                  onClick: (event) => {
+                    const target = event && event.target
+                    if (target && typeof target.closest === 'function' && target.closest('button')) return
+                    setCollapsedGroups((current) => ({ ...current, [group.key]: !isCollapsed }))
+                  },
+                },
                   h('button', {
                     type: 'button',
                     className: 'dsc-group-toggle',

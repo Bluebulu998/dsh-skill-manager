@@ -344,6 +344,25 @@ const expandedGroup = find(tree, (node) => node.props && node.props.className ==
 if (!expandedGroup || !textOf(expandedGroup).includes('demo-skill')) throw new Error('expanded group should show its skills again')
 console.log('ok groups can be collapsed and expanded')
 
+// The hit area is the whole header row (title, count, directory chip), not
+// just the arrow button; clicks on buttons inside the row stay with them.
+const isGroupHead = (node) => node.props && node.props.className === 'dsc-group-head'
+const rowClick = { target: { closest: () => null } }
+const buttonClick = { target: { closest: () => ({ tagName: 'BUTTON' }) } }
+const sectionOf = (label) => find(tree, (node) => node.props && node.props.className === 'dsc-source-group' && textOf(node).includes(label))[0]
+const head = find(expandedGroup, isGroupHead)[0]
+if (!head || typeof head.props.onClick !== 'function') throw new Error('group header row should be clickable')
+head.props.onClick(buttonClick)
+tree = await settle()
+if (!textOf(sectionOf('项目 · Demo workspace')).includes('demo-skill')) throw new Error('clicking a header button must not toggle the group')
+find(sectionOf('项目 · Demo workspace'), isGroupHead)[0].props.onClick(rowClick)
+tree = await settle()
+if (textOf(sectionOf('项目 · Demo workspace')).includes('demo-skill')) throw new Error('clicking the header row should collapse the group')
+find(sectionOf('项目 · Demo workspace'), isGroupHead)[0].props.onClick(rowClick)
+tree = await settle()
+if (!textOf(sectionOf('项目 · Demo workspace')).includes('demo-skill')) throw new Error('clicking the header row again should expand the group')
+console.log('ok the whole group header toggles the group')
+
 // Find the checkbox whose aria-label names quiet-skill and whose checked value is false.
 const checkboxes = find(tree, (node) => node.type === 'input' && node.props && typeof node.props['aria-label'] === 'string')
 const quietBox = checkboxes.find((box) => box.props['aria-label'] === '对模型可见 quiet-skill')

@@ -692,11 +692,6 @@ window.__ModuleLoader__.load({
       return ZH[key] !== undefined ? ZH[key] : key
     }
 
-    function translate(t, key) {
-      const value = t(key)
-      return value === key ? key : value
-    }
-
     function errorText(t, code) {
       const key = `error.${code}`
       const value = t(key)

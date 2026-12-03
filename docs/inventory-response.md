@@ -16,7 +16,7 @@
   "warnings": ["..."] }
 ```
 
-字段说明（数据怎么算出来的见 `AGENTS.md` §4）：
+字段说明（数据怎么算出来的见 `docs/data-flow.md`）：
 
 - `roots`：服务端 `reveal` 校验和测试依赖它，页面不渲染扫描根表格。
 - `roots[].skipSystem` / `trustedHost`：扫描规则元数据，客户端不读。

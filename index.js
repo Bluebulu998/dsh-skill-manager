@@ -16,11 +16,14 @@
  */
 
 import { spawn } from 'node:child_process'
-import { existsSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
-import { basename, dirname, join, resolve, sep } from 'node:path'
+import { dirname, join, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { TextDecoder } from 'node:util'
+import { parseSkill } from './lib/frontmatter.js'
+import { createSkillFile } from './lib/skill-file.js'
 
 /** Stable plugin name used by Cordis diagnostics. */
 export const name = 'skill-manager'
@@ -44,10 +47,7 @@ const SOURCE_RANKS = {
   bundled: 600,
 }
 
-const INVOCATION_KEYS = {
-  modelInvocable: 'disable-model-invocation',
-  userInvocable: 'user-invocable',
-}
+const BINARY_SAMPLE_BYTES = 8192
 
 /* -------------------------------------------------------------------------- */
 /* Small utilities                                                             */
@@ -256,7 +256,7 @@ function collectRoots(scope) {
   // `project` is set only on roots that belong to a registered workspace: the
   // page groups those skills by repository instead of lumping every project's
   // `.agents/skills` into one source-wide section.
-  const add = (path, source, workspace, project) => {
+  const add = (path, source, workspace, project, flags = {}) => {
     if (typeof path !== 'string' || path.length === 0) return
     const key = normalizePath(path)
     const existing = index.get(key)
@@ -270,6 +270,8 @@ function collectRoots(scope) {
           existing.project.titles.push(project.title)
         }
       }
+      if (flags.skipSystem) existing.skipSystem = true
+      if (flags.trustedHost) existing.trustedHost = true
       return existing
     }
     const info = statDirectory(path)
@@ -281,6 +283,8 @@ function collectRoots(scope) {
       exists: info.exists,
       isDirectory: info.isDirectory,
       workspaces: workspace ? [workspace] : [],
+      ...(flags.skipSystem ? { skipSystem: true } : {}),
+      ...(flags.trustedHost ? { trustedHost: true } : {}),
     }
     if (project) {
       root.project = {
@@ -312,146 +316,73 @@ function collectRoots(scope) {
 
   for (const config of configs) {
     if (config.includeDefaultRoots) {
-      add(join(config.dshHome, 'skills'), 'user-dsh')
+      // The provider skips only the `.system` directory, and only on this root.
+      add(join(config.dshHome, 'skills'), 'user-dsh', undefined, undefined, { skipSystem: true })
       add(join(config.agentsHome, 'skills'), 'user-agents')
     }
-    if (typeof config.bundledSkillDir === 'string') add(config.bundledSkillDir, 'bundled')
+    if (typeof config.bundledSkillDir === 'string') {
+      add(config.bundledSkillDir, 'bundled', undefined, undefined, { trustedHost: true })
+    }
   }
 
   roots.sort((left, right) => left.rank - right.rank || left.path.localeCompare(right.path))
   return { roots, workspaces, configs }
 }
 
-function rootOfSkillPath(skillPath) {
-  const file = resolve(skillPath)
-  return basename(file).toLowerCase() === 'skill.md' ? dirname(dirname(file)) : dirname(file)
-}
-
 /* -------------------------------------------------------------------------- */
 /* Inventory read                                                             */
 /* -------------------------------------------------------------------------- */
 
-const KEBAB_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
-const SKILL_FILE_LIMIT = 1024 * 1024
-const BOOLEAN_TRUE = new Set(['true', 'yes', 'on', '1'])
-const BOOLEAN_FALSE = new Set(['false', 'no', 'off', '0'])
-
-function parseScalar(raw) {
-  const value = raw.trim()
-  if (value.length === 0) return ''
-  if (value.length > 1 && value.startsWith('"') && value.endsWith('"')) {
-    return value.slice(1, -1)
-      .replace(/\\n/g, '\n')
-      .replace(/\\t/g, '\t')
-      .replace(/\\"/g, '"')
-      .replace(/\\\\/g, '\\')
-  }
-  if (value.length > 1 && value.startsWith("'") && value.endsWith("'")) {
-    return value.slice(1, -1).replace(/''/g, "'")
-  }
-  const comment = value.indexOf(' #')
-  return comment >= 0 ? value.slice(0, comment).trim() : value
+const FRONTMATTER_PROBLEMS = {
+  frontmatter_missing: '缺少以 --- 包围的 YAML frontmatter',
+  frontmatter_invalid: 'YAML frontmatter 无法解析',
+  frontmatter_missing_name: '缺少非空的字符串 name',
+  frontmatter_invalid_name: 'name 不是 kebab-case',
+  frontmatter_missing_description: '缺少非空的字符串 description',
+  frontmatter_invalid_invocation: 'disable-model-invocation / user-invocable 不是布尔值',
+  frontmatter_legacy_key: '使用了不支持的旧键名（应使用 disable-model-invocation / user-invocable）',
 }
 
-function foldBlock(lines, folded) {
-  if (!folded) return lines.join('\n')
-  let text = ''
-  for (const line of lines) {
-    const trimmed = line.trim()
-    if (trimmed.length === 0) {
-      text += '\n'
-      continue
-    }
-    text += (text.length > 0 && !text.endsWith('\n') ? ' ' : '') + trimmed
+function canonicalPath(path) {
+  try {
+    return realpathSync.native(path)
+  } catch {
+    return path
   }
-  return text.replace(/\n{2,}/g, '\n').trim()
 }
 
 /**
- * Read the top-level frontmatter keys the inventory needs. Nested maps are left
- * unread on purpose: the provider validates only these fields, and a nested
- * map must not be mistaken for a scalar.
+ * Read one skill file with the provider's rules: no 1 MiB cap, hidden entries
+ * are allowed, and a non-trusted root rejects binary or non-UTF-8 content the
+ * way the fs adapter does. Bundled roots are read through Node, which decodes
+ * leniently.
  */
-function parseFrontmatter(lines) {
-  const fields = {}
-  for (let index = 0; index < lines.length; index += 1) {
-    const raw = lines[index].replace(/\r$/, '')
-    if (raw.trim().length === 0 || raw.trim().startsWith('#')) continue
-    if (/^\s/.test(raw)) continue
-    const match = /^([A-Za-z0-9_.-]+)\s*:\s*(.*)$/.exec(raw)
-    if (!match) continue
-    const key = match[1]
-    const rest = match[2].trim()
-    if (/^[|>][+-]?$/.test(rest)) {
-      const block = []
-      while (index + 1 < lines.length) {
-        const next = lines[index + 1].replace(/\r$/, '')
-        if (next.trim().length > 0 && !/^\s/.test(next)) break
-        block.push(next)
-        index += 1
-      }
-      const indents = block
-        .filter((line) => line.trim().length > 0)
-        .map((line) => /^\s*/.exec(line)[0].length)
-      const indent = indents.length > 0 ? Math.min(...indents) : 0
-      fields[key] = foldBlock(block.map((line) => line.slice(indent)), rest[0] === '>')
-      continue
-    }
-    fields[key] = parseScalar(rest)
-  }
-  return fields
-}
-
-function strictInvocation(fields) {
-  let modelInvocable = true
-  let userInvocable = true
-  const disableModel = fields['disable-model-invocation']
-  if (disableModel !== undefined) {
-    const raw = String(disableModel).trim().toLowerCase()
-    if (!BOOLEAN_TRUE.has(raw) && !BOOLEAN_FALSE.has(raw)) return undefined
-    modelInvocable = !BOOLEAN_TRUE.has(raw)
-  }
-  const allowUser = fields['user-invocable']
-  if (allowUser !== undefined) {
-    const raw = String(allowUser).trim().toLowerCase()
-    if (!BOOLEAN_TRUE.has(raw) && !BOOLEAN_FALSE.has(raw)) return undefined
-    userInvocable = !BOOLEAN_FALSE.has(raw)
-  }
-  return { modelInvocable, userInvocable }
-}
-
-/**
- * Read one skill file exactly as the local provider would reject it: frontmatter
- * must exist, `name` must be kebab-case, `description` must be present, and an
- * invocation value must be a boolean spelling rather than silently permitting a
- * surface.
- */
-function readSkillFile(file) {
+function readSkillFile(file, root) {
   let text
   try {
     const info = statSync(file)
     if (!info.isFile()) return { problem: '不是普通文件' }
-    if (info.size > SKILL_FILE_LIMIT) return { problem: `文件超过 ${SKILL_FILE_LIMIT} 字节` }
-    text = readFileSync(file, 'utf8')
+    if (root.trustedHost === true) {
+      text = readFileSync(file, 'utf8')
+    } else {
+      const buffer = readFileSync(file)
+      if (buffer.subarray(0, BINARY_SAMPLE_BYTES).includes(0)) return { problem: '二进制文件' }
+      try {
+        text = new TextDecoder('utf-8', { fatal: true }).decode(buffer)
+      } catch {
+        return { problem: '不是合法的 UTF-8 文本' }
+      }
+    }
   } catch (error) {
     return { problem: `无法读取：${errorMessage(error)}` }
   }
-  const split = splitFrontmatter(text)
-  if (!split) return { problem: '缺少以 --- 包围的 YAML frontmatter' }
-  const fields = parseFrontmatter(split.lines.slice(1, split.closing))
-  const name = typeof fields.name === 'string' ? fields.name : ''
-  if (!KEBAB_PATTERN.test(name)) return { problem: 'name 不是 kebab-case' }
-  const rawDescription = typeof fields.description === 'string' ? fields.description : ''
-  if (rawDescription.length === 0) return { problem: '缺少 description' }
-  const description = rawDescription.trim()
-  const invocation = strictInvocation(fields)
-  if (!invocation) return { problem: 'disable-model-invocation / user-invocable 不是布尔值' }
-  const whenToUse = typeof fields.whenToUse === 'string' ? fields.whenToUse.trim() : ''
+  const parsed = parseSkill(text)
+  if (!parsed.ok) return { problem: FRONTMATTER_PROBLEMS[parsed.code] ?? parsed.message }
   return {
-    name,
-    description,
-    ...(whenToUse.length > 0 ? { whenToUse } : {}),
-    ...invocation,
+    ...parsed.skill,
+    // Archive paths keep their `.asar` segment so the read-only guard still
+    // recognizes them; everything else uses the realpath identity.
+    file: isArchivePath(file) ? file : canonicalPath(file),
     // Kept for the reference scan in `discover()` and dropped there: the body is
     // never part of the inventory response.
     text,
@@ -480,9 +411,12 @@ function scanRouteReferences(text) {
   while ((match = SKILL_REF_PATTERN.exec(text)) !== null) {
     const raw = match[0]
     const expanded = expandHome(raw)
-    const key = normalizePath(expanded)
-    if (seen.has(key)) continue
     const archive = isArchivePath(raw)
+    // Skill identities are realpaths, so the edge key has to be canonical too;
+    // otherwise a router that names a symlink alias would never line up with
+    // the leaf it points at.
+    const key = normalizePath(archive ? expanded : canonicalPath(expanded))
+    if (seen.has(key)) continue
     // A path inside app.asar cannot be probed from Node: the archive is a
     // single file, so `existsSync` reports false for every entry inside it.
     seen.set(key, archive ? { path: raw, exists: false, archive: true } : { path: raw, exists: existsSync(expanded) })
@@ -500,8 +434,12 @@ function scanRoot(root, warnings) {
     warnings.push(`无法读取扫描根 ${root.path}：${errorMessage(error)}`)
     return found
   }
+  // The provider sorts entries before parsing; keep the same stable order.
+  entries = entries.slice().sort((left, right) => String(left.name).localeCompare(String(right.name)))
   for (const dirent of entries) {
-    if (typeof dirent?.name !== 'string' || dirent.name.startsWith('.')) continue
+    if (typeof dirent?.name !== 'string') continue
+    // Only the user-dsh root hides `.system`; every other root scans dot entries.
+    if (root.skipSystem === true && dirent.name === '.system') continue
     const fullPath = join(root.path, dirent.name)
     let directory
     try {
@@ -527,12 +465,12 @@ function scanRoot(root, warnings) {
       if (!dirent.name.endsWith('.md')) continue
       file = fullPath
     }
-    const parsed = readSkillFile(file)
+    const parsed = readSkillFile(file, root)
     if (parsed.problem) {
       warnings.push(`${file}：${parsed.problem}`)
       continue
     }
-    found.push({ ...parsed, file })
+    found.push(parsed)
   }
   return found
 }
@@ -599,7 +537,7 @@ function discover(scope) {
     skill.references = refs
     for (const ref of refs) {
       if (!ref.exists) continue
-      const key = normalizePath(expandHome(ref.path))
+      const key = normalizePath(canonicalPath(expandHome(ref.path)))
       const names = referencedBy.get(key)
       if (names) names.add(skill.name)
       else referencedBy.set(key, new Set([skill.name]))
@@ -643,213 +581,12 @@ function discover(scope) {
 async function readInventory(scope) {
   const { roots, skills, warnings } = discover(scope)
   return {
-    value: {
-      ok: true,
-      generatedAt: new Date().toISOString(),
-      roots,
-      skills,
-      warnings,
-    },
+    ok: true,
+    generatedAt: new Date().toISOString(),
+    roots,
+    skills,
+    warnings,
   }
-}
-
-/* -------------------------------------------------------------------------- */
-/* Frontmatter editing                                                         */
-/* -------------------------------------------------------------------------- */
-
-/**
- * Split a skill file's leading YAML frontmatter, preserving each line's own
- * line ending and any BOM. Returns `undefined` when the provider would reject
- * the file's frontmatter shape.
- */
-function splitFrontmatter(text) {
-  const bom = text.charCodeAt(0) === 0xfeff
-  const source = bom ? text.slice(1) : text
-  const lines = source.split('\n')
-  const first = lines[0]?.replace(/\r$/, '')
-  if (first !== '---') return undefined
-  let closing = -1
-  for (let index = 1; index < lines.length; index += 1) {
-    if (lines[index].replace(/\r$/, '') === '---') {
-      closing = index
-      break
-    }
-  }
-  if (closing < 0) return undefined
-  return { bom, lines, closing }
-}
-
-function parseInvocation(text) {
-  const split = splitFrontmatter(text)
-  const result = { modelInvocable: true, userInvocable: true }
-  if (!split) return result
-  for (const line of split.lines.slice(1, split.closing)) {
-    const match = /^["']?(disable-model-invocation|user-invocable)["']?\s*:\s*(.*?)\s*$/.exec(line.replace(/\r$/, ''))
-    if (!match) continue
-    const raw = match[2].replace(/^['"]|['"]$/g, '').toLowerCase()
-    const truthy = raw === 'true' || raw === 'yes' || raw === 'on' || raw === '1'
-    if (match[1] === 'disable-model-invocation') result.modelInvocable = !truthy
-    else result.userInvocable = !(raw === 'false' || raw === 'no' || raw === 'off' || raw === '0')
-  }
-  return result
-}
-
-/**
- * Return the rewritten file text with only the two invocation keys touched.
- * Enabling a surface removes its key (the provider's default permits it);
- * disabling it writes the canonical key, so unrelated frontmatter and comments
- * are preserved.
- */
-function rewriteInvocation(text, next) {
-  const split = splitFrontmatter(text)
-  if (!split) return { code: 'frontmatter_missing', message: 'The skill file has no YAML frontmatter block.' }
-
-  const desired = new Map()
-  if (next.modelInvocable === false) desired.set(INVOCATION_KEYS.modelInvocable, 'disable-model-invocation: true')
-  if (next.userInvocable === false) desired.set(INVOCATION_KEYS.userInvocable, 'user-invocable: false')
-
-  const frontmatter = split.lines.slice(1, split.closing)
-  const lineEnding = split.lines[0].endsWith('\r') || split.lines[1]?.endsWith('\r') ? '\r' : ''
-  const output = []
-  const emitted = new Set()
-  for (const line of frontmatter) {
-    const bare = line.replace(/\r$/, '')
-    const match = /^["']?(disable-model-invocation|user-invocable)["']?\s*:/.exec(bare)
-    if (!match) {
-      output.push(line)
-      continue
-    }
-    const key = match[1]
-    if (emitted.has(key) || !desired.has(key)) continue
-    emitted.add(key)
-    output.push(`${desired.get(key)}${lineEnding}`)
-  }
-  for (const [key, line] of desired) {
-    if (emitted.has(key)) continue
-    output.push(`${line}${lineEnding}`)
-  }
-
-  const nameLine = output.some((line) => /^name\s*:\s*\S/.test(line.replace(/\r$/, '')))
-  const descriptionLine = output.some((line) => /^description\s*:\s*\S/.test(line.replace(/\r$/, '')))
-  if (!nameLine || !descriptionLine) {
-    return { code: 'frontmatter_invalid', message: 'The frontmatter no longer declares a name and description.' }
-  }
-
-  const rebuilt = [
-    split.lines[0],
-    ...output,
-    split.lines[split.closing],
-    ...split.lines.slice(split.closing + 1),
-  ].join('\n')
-  return { text: split.bom ? `\uFEFF${rebuilt}` : rebuilt }
-}
-
-/* -------------------------------------------------------------------------- */
-/* File access (filesystem service first, Node fallback)                       */
-/* -------------------------------------------------------------------------- */
-
-async function resolveTarget(scope, path) {
-  const fs = scope.get('fs')
-  if (fs && typeof fs.resolve === 'function') {
-    const target = await fs.resolve(path)
-    return { fs, target, displayPath: target.displayPath ?? path }
-  }
-  return { fs: undefined, target: undefined, displayPath: path }
-}
-
-async function readSkillText(scope, path) {
-  const { fs, target } = await resolveTarget(scope, path)
-  if (fs && typeof fs.readText === 'function') return await fs.readText(target)
-  return readFileSync(path, 'utf8')
-}
-
-/**
- * Stat-derived freshness token for the Node fallback writer. A host without the
- * `fs` service has no provider version to compare, so `mtime:size` stands in for
- * one and is read again immediately before the atomic rename.
- */
-function nodeFileVersion(path) {
-  const info = statSync(path)
-  return `${info.mtimeMs}:${info.size}`
-}
-
-function nodeFileVersionSafe(path) {
-  try {
-    return nodeFileVersion(path)
-  } catch {
-    return undefined
-  }
-}
-
-/**
- * Read the freshness tokens of one skill file before its content is read. Both
- * are captured because the read and the write may take different paths: a
- * provider-backed write needs the provider's opaque version, while the Node
- * fallback can only compare the filesystem's own stat.
- */
-async function readVersion(scope, path) {
-  const { fs, target } = await resolveTarget(scope, path)
-  let provider
-  if (fs && typeof fs.stat === 'function') {
-    const info = await fs.stat(target)
-    provider = info?.version
-  }
-  return { provider, native: nodeFileVersionSafe(path) }
-}
-
-function staleVersionError(path) {
-  return Object.assign(
-    new Error(`cannot write "${path}": the file changed since it was read`),
-    { code: 'FS_STALE_VERSION' },
-  )
-}
-
-/**
- * Write one file through a sibling temp file and an atomic rename. `expected` is
- * the stat token captured before the content was read; a difference means
- * another surface edited the file in between, so the rename is refused with
- * `FS_STALE_VERSION` instead of silently overwriting that edit. The temp file
- * never outlives a failed attempt: the scanner skips dot files, but an aborted
- * write still should not leave litter in a user skill directory.
- */
-function atomicNodeWrite(path, text, expected) {
-  const temp = join(dirname(path), `.${basename(path)}.dsh-skill-manager-${process.pid}-${Date.now()}.tmp`)
-  try {
-    writeFileSync(temp, text, 'utf8')
-    if (typeof expected === 'string' && nodeFileVersionSafe(path) !== expected) throw staleVersionError(path)
-    renameSync(temp, path)
-  } catch (error) {
-    try {
-      unlinkSync(temp)
-    } catch {
-      // Nothing to remove: the rename succeeded, or the temp file was never created.
-    }
-    throw error
-  }
-}
-
-async function writeSkillText(scope, path, text, versions, writableRoot) {
-  const { fs, target } = await resolveTarget(scope, path)
-  if (fs && typeof fs.writeText === 'function') {
-    // This user action edits a file outside the agent workspace; declare the
-    // skill's own scan root as the writable scope so a sandboxed backend fences
-    // the write to that root instead of applying the session workspace policy.
-    const sandboxPolicy = typeof writableRoot === 'string' && writableRoot.length > 0
-      ? { mode: 'workspace-write', workspaceRoot: writableRoot }
-      : undefined
-    const outcome = await fs.writeText(
-      target,
-      text,
-      versions?.provider ? { kind: 'replaceIfVersion', version: versions.provider } : undefined,
-      undefined,
-      sandboxPolicy,
-    )
-    return outcome
-  }
-  atomicNodeWrite(path, text, versions?.native)
-  // Report the version the caller can observe afterwards, so the invalidation
-  // hint below fires on the fallback path too.
-  return { operation: 'update', version: nodeFileVersionSafe(path) }
 }
 
 /* -------------------------------------------------------------------------- */
@@ -857,9 +594,7 @@ async function writeSkillText(scope, path, text, versions, writableRoot) {
 /* -------------------------------------------------------------------------- */
 
 async function handleInventory(scope) {
-  const inventory = await readInventory(scope)
-  if (inventory.error) return inventory.error
-  return jsonResponse(200, inventory.value)
+  return jsonResponse(200, await readInventory(scope))
 }
 
 async function readBody(request) {
@@ -904,9 +639,8 @@ async function handleInvocation(scope, request) {
   if (!requested) return failure(400, 'invalid_body', 'At least one boolean invocation flag is required.')
 
   const inventory = await readInventory(scope)
-  if (inventory.error) return inventory.error
   const key = normalizePath(body.value.path)
-  const skill = inventory.value.skills.find((entry) => normalizePath(entry.path) === key)
+  const skill = inventory.skills.find((entry) => normalizePath(entry.path) === key)
   if (!skill) {
     return failure(404, 'skill_not_found', 'That file is not a skill the current scan roots expose.')
   }
@@ -918,70 +652,25 @@ async function handleInvocation(scope, request) {
     return failure(403, 'read_only_source', 'This skill lives inside the installation archive and cannot be edited.')
   }
 
-  let versions
-  try {
-    versions = await readVersion(scope, skill.path)
-  } catch {
-    // A file that cannot be versioned is still written unconditionally; the
-    // content read below reports a real failure first.
-    versions = undefined
+  const editor = createSkillFile({
+    get: typeof scope.get === 'function' ? scope.get.bind(scope) : undefined,
+    emit: typeof scope.emit === 'function' ? scope.emit.bind(scope) : undefined,
+    logger: scope.logger,
+  })
+  const result = await editor.updateInvocation(skill.path, requested, { writableRoot: skill.rootPath })
+  if (!result.ok) {
+    const status = result.code === 'stale_file' || result.code === 'stale_unverifiable' ? 409
+      : result.code === 'invalid_request' ? 400
+      : result.code.startsWith('frontmatter_') ? 422
+      : 500
+    return failure(status, result.code, result.message)
   }
 
-  let currentText
-  try {
-    currentText = await readSkillText(scope, skill.path)
-  } catch (error) {
-    return failure(500, 'read_failed', `Cannot read the skill file: ${errorMessage(error)}`)
-  }
-
-  // The inventory may lag a concurrent edit, so read the file's own flags for
-  // the surface the caller did not ask to change.
-  const current = parseInvocation(currentText)
-  const next = {
-    modelInvocable: requested.modelInvocable ?? current.modelInvocable,
-    userInvocable: requested.userInvocable ?? current.userInvocable,
-  }
-
-  const rewritten = rewriteInvocation(currentText, next)
-  if (rewritten.code) return failure(422, rewritten.code, rewritten.message)
-  let outcome
-  try {
-    outcome = await writeSkillText(scope, skill.path, rewritten.text, versions, rootOfSkillPath(skill.path))
-  } catch (error) {
-    const code = typeof error?.code === 'string' ? error.code : 'write_failed'
-    return failure(code === 'FS_STALE_VERSION' ? 409 : 500, code === 'FS_STALE_VERSION' ? 'stale_file' : 'write_failed', `Cannot write the skill file: ${errorMessage(error)}`)
-  }
-
-  // Match the first-party write/edit invalidation path: the skill provider
-  // records this observation synchronously and refreshes its inventory for the
-  // next model step without waiting for the file watcher.
-  const writtenVersion = outcome && typeof outcome.version === 'string' ? outcome.version : undefined
-  if (writtenVersion !== undefined) {
-    try {
-      const { target } = await resolveTarget(scope, skill.path)
-      // A host without an `fs` service has no provider target to hand over, and
-      // the listeners only key off the display path, so a local stand-in records
-      // the same invalidation there.
-      const observed = target ?? { targetKey: skill.path, displayPath: skill.path }
-      scope.emit('fs/observed', observed, { kind: 'present', version: writtenVersion }, { name: 'edit' })
-    } catch (error) {
-      scope.logger?.warn?.(`skill-manager: invalidation hint failed: ${errorMessage(error)}`)
-    }
-  }
-
-  const actual = parseInvocation(rewritten.text)
-  // The page reads files directly, so the new state is visible as soon as the
-  // write lands; the invalidation hint above covers the provider's own inventory.
-  return jsonResponse(200, { ok: true, invocation: actual, refreshed: verifyInvocation(skill.path, actual) })
-}
-
-function verifyInvocation(path, expected) {
-  try {
-    const actual = parseInvocation(readFileSync(path, 'utf8'))
-    return actual.modelInvocable === expected.modelInvocable && actual.userInvocable === expected.userInvocable
-  } catch {
-    return false
-  }
+  return jsonResponse(200, {
+    ok: true,
+    invocation: result.invocation,
+    refreshed: result.refreshed,
+  })
 }
 
 /**
@@ -1042,11 +731,10 @@ async function handleReveal(scope, request) {
   }
   const key = normalizePath(body.value.path)
   const inventory = await readInventory(scope)
-  if (inventory.error) return inventory.error
-  const root = inventory.value.roots.find((entry) => normalizePath(entry.path) === key)
+  const root = inventory.roots.find((entry) => normalizePath(entry.path) === key)
   // A project group opens the repository root, which is the parent of its two
   // skill roots and is not itself listed as a scan root.
-  const project = root ? undefined : inventory.value.roots
+  const project = root ? undefined : inventory.roots
     .map((entry) => entry.project)
     .find((entry) => entry && normalizePath(entry.path) === key)
   const target = root ? root.path : project?.path

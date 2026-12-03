@@ -75,7 +75,7 @@ const inventoryPayload = {
     },
     {
       name: 'quiet-skill',
-      description: 'A skill hidden from the model.',
+      description: 'A skill hidden from the model.\n',
       path: 'C:\\Users\\demo\\.dsh\\skills\\quiet\\SKILL.md',
       rootPath: 'C:\\Users\\demo\\.dsh\\skills',
       rootDisplayPath: '~\\.dsh\\skills',
@@ -263,6 +263,18 @@ if (!text.includes('demo-skill') || !text.includes('quiet-skill')) throw new Err
 if (text.includes('扫描根目录')) throw new Error('scan-root section should no longer be rendered')
 if (!text.includes('D:\\work')) throw new Error('project path missing from its group header')
 if (!text.includes('用户 · DSH')) throw new Error('source labels missing')
+
+// The provider keeps a block scalar's trailing newline; the page must not
+// render it, and the tooltip must match what the row shows.
+const descriptions = find(tree, (node) => node.props && node.props.className === 'dsc-skill-desc')
+const quietDescription = descriptions.find((node) => textOf(node).includes('A skill hidden from the model'))
+if (!quietDescription) throw new Error('quiet-skill description is not rendered')
+if (textOf(quietDescription) !== 'A skill hidden from the model.') {
+  throw new Error(`description whitespace is not trimmed for display: ${JSON.stringify(textOf(quietDescription))}`)
+}
+if (quietDescription.props.title !== 'A skill hidden from the model.') {
+  throw new Error(`description tooltip is not trimmed: ${JSON.stringify(quietDescription.props.title)}`)
+}
 
 // Global groups lead; each project gets its own section.
 const groupSections = find(tree, (node) => node.props && node.props.className === 'dsc-source-group')

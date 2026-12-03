@@ -13,8 +13,9 @@
  */
 
 import { execFileSync, execSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
+import { isBuiltin } from 'node:module'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -106,18 +107,50 @@ if (typeof patchPath === 'string' && !present(patchPath.replace(/^\.\//, ''))) {
   problems.push(`dsh.bundle.patch is missing from the archive: ${patchPath}`)
 }
 
-// Relative imports in the two runtime files: a future split into ./lib/*.js
-// would break recipients silently if the new file were left out of `files`.
-for (const file of ['index.js', 'client.js']) {
+// Every runtime module, including the lib split: a relative import left out of
+// `files` would break recipients silently, and a bare import that is not a
+// declared dependency would break on a clean install.
+const libFiles = existsSync(join(root, 'lib'))
+  ? readdirSync(join(root, 'lib')).filter((file) => file.endsWith('.js')).map((file) => `lib/${file}`)
+  : []
+const runtimeFiles = ['index.js', 'client.js', ...libFiles]
+const declared = new Set([
+  ...Object.keys(manifest.dependencies ?? {}),
+  ...Object.keys(manifest.peerDependencies ?? {}),
+])
+for (const file of runtimeFiles) {
   const source = readFileSync(join(root, file), 'utf8')
-  for (const match of source.matchAll(/(?:from\s*|require\s*\(\s*)['"](\.[^'"]+)['"]/g)) {
+  for (const match of source.matchAll(/(?:from\s*|require\s*\(\s*)['"]([^'"]+)['"]/g)) {
     const specifier = match[1]
-    const relative = specifier.replace(/^\.\//, '')
-    const candidates = [relative, `${relative}.js`, `${relative}/index.js`]
-    if (!candidates.some((candidate) => present(candidate))) {
-      problems.push(`${file} imports ${specifier}, which is missing from the archive`)
+    if (specifier.startsWith('.')) {
+      // Resolve against the importing file's directory, not the package root.
+      const relative = join(dirname(file), specifier).replace(/\\/g, '/').replace(/^\.\//, '')
+      const candidates = [relative, `${relative}.js`, `${relative}/index.js`]
+      if (!candidates.some((candidate) => present(candidate))) {
+        problems.push(`${file} imports ${specifier}, which is missing from the archive`)
+      }
+      continue
     }
+    // `node:fs` and bare `fs` are the same builtin to Node; refusing the bare
+    // form would break a file the build accepts.
+    if (specifier.startsWith('node:') || isBuiltin(specifier) || specifier === 'react' || declared.has(specifier)) continue
+    problems.push(`${file} imports ${specifier}, which is neither a builtin nor a declared dependency`)
   }
+}
+
+// Every `files` whitelist entry must match something in the archive. A typo or
+// a forgotten lib module otherwise produces a package that only breaks on the
+// recipient's machine.
+for (const pattern of manifest.files ?? []) {
+  const normalized = stripDotSlash(pattern)
+  if (normalized.includes('*')) {
+    const matcher = globToRegExp(`package/${normalized}`)
+    if (!entries.some((entry) => matcher.test(entry))) {
+      problems.push(`files pattern matches nothing in the archive: ${pattern}`)
+    }
+    continue
+  }
+  if (!present(normalized)) problems.push(`files entry is missing from the archive: ${pattern}`)
 }
 
 let packedManifest

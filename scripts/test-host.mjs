@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { apply } from '../index.js'
@@ -38,6 +38,51 @@ writeFileSync(archiveFile, '---\nname: packaged-demo\ndescription: Demo packaged
 // are the only source of inventory entries.
 const brokenFile = join(userHome, 'skills', 'broken.md')
 writeFileSync(brokenFile, 'no frontmatter here\n', 'utf8')
+
+// Hidden entries are part of the provider's scan except `.system` under
+// user-dsh. The other `.system` root (user-agents) and the dot-named flat file
+// must be included.
+const hiddenDotDir = join(userHome, 'skills', '.hidden-dot')
+mkdirSync(hiddenDotDir, { recursive: true })
+writeFileSync(join(hiddenDotDir, 'SKILL.md'), '---\nname: hidden-dot\ndescription: Dot directory\n---\nBody\n', 'utf8')
+
+const systemUserDir = join(userHome, 'skills', '.system')
+mkdirSync(systemUserDir, { recursive: true })
+writeFileSync(join(systemUserDir, 'SKILL.md'), '---\nname: system-user\ndescription: Hidden from user-dsh\n---\nBody\n', 'utf8')
+
+const systemAgentsDir = join(agentsHome, 'skills', '.system')
+mkdirSync(systemAgentsDir, { recursive: true })
+writeFileSync(join(systemAgentsDir, 'SKILL.md'), '---\nname: system-agent\ndescription: Included on user-agents\n---\nBody\n', 'utf8')
+
+const dotFile = join(userHome, 'skills', '.flat-dot.md')
+writeFileSync(dotFile, '---\nname: dot-file\ndescription: Dot flat file\n---\nBody\n', 'utf8')
+
+// The old 1 MiB cap hid this from the page while the provider still loaded it.
+const bigFile = join(userHome, 'skills', 'big-skill.md')
+writeFileSync(bigFile, `---\nname: big-skill\ndescription: Large skill\n---\n${'x'.repeat(1024 * 1024 + 16)}`, 'utf8')
+
+// A NUL byte marks a binary file; invalid UTF-8 is rejected by the fs adapter.
+const binaryFile = join(userHome, 'skills', 'binary.md')
+writeFileSync(binaryFile, Buffer.from('---\nname: binary-skill\ndescription: Binary\n---\nBody\n\u0000', 'utf8'))
+
+const invalidFile = join(userHome, 'skills', 'invalid.md')
+writeFileSync(invalidFile, Buffer.concat([
+  Buffer.from('---\nname: invalid-skill\ndescription: Invalid\n---\nBody\n', 'utf8'),
+  Buffer.from([0xff, 0xfe]),
+]))
+
+// A junction to the same directory must not duplicate the skill: the scan uses
+// the realpath as the identity. Symlink creation can be denied on Windows, so
+// the assertion is skipped rather than failing the whole suite.
+let linked = false
+try {
+  symlinkSync(userSkillDir, join(userHome, 'skills', 'linked-flat'), 'junction')
+  linked = true
+} catch (error) {
+  console.warn('skip symlink fixture:', error.message)
+}
+
+const real = (file) => realpathSync.native(file)
 
 // Pin every environment variable the host reads while resolving scan roots, and
 // put the real values back afterwards. DSH_BUNDLED_SKILL_DIR is dropped rather
@@ -110,27 +155,41 @@ function call(path, init) {
 const inventoryResponse = await call('/api/dsh-skill-manager/inventory')
 const inventory = await inventoryResponse.json()
 if (inventoryResponse.status !== 200 || inventory.ok !== true) throw new Error(`inventory failed: ${JSON.stringify(inventory)}`)
-if (inventory.skills.length !== 4) throw new Error(`expected 4 skills, got ${inventory.skills.length}`)
+if (inventory.skills.length !== 8) throw new Error(`expected 8 skills, got ${inventory.skills.length}`)
 if (!inventory.roots.some((entry) => entry.source === 'project-dsh' && entry.exists)) throw new Error('missing project root')
 if (!inventory.roots.some((entry) => entry.source === 'user-dsh')) throw new Error('missing user root')
 if (!inventory.roots.some((entry) => entry.source === 'user-agents' && entry.exists)) throw new Error('missing user-agents root')
-if (!inventory.skills.some((skill) => skill.path === agentsFile)) throw new Error('missing agents-home skill')
+if (!inventory.skills.some((skill) => skill.path === real(agentsFile))) throw new Error('missing agents-home skill')
 if (!inventory.roots.some((entry) => entry.source === 'custom' && entry.path === archiveRoot)) throw new Error('missing archive root')
 if (!inventory.skills.some((skill) => skill.path === archiveFile)) throw new Error('missing packaged skill')
 if (!inventory.warnings.some((warning) => warning.includes('broken.md'))) throw new Error('missing warning for a malformed skill')
+
+const skillNames = new Set(inventory.skills.map((skill) => skill.name))
+if (skillNames.has('system-user')) throw new Error('user-dsh must skip .system')
+if (!skillNames.has('system-agent')) throw new Error('user-agents must include .system')
+if (!skillNames.has('hidden-dot')) throw new Error('dot directories must be scanned')
+if (!skillNames.has('dot-file')) throw new Error('dot flat files must be scanned')
+if (!inventory.skills.some((skill) => skill.path === real(bigFile))) throw new Error('files above the old 1 MiB cap must be scanned')
+if (skillNames.has('binary-skill')) throw new Error('binary files must be skipped')
+if (skillNames.has('invalid-skill')) throw new Error('invalid UTF-8 files must be skipped')
+if (!inventory.warnings.some((warning) => warning.includes('binary.md'))) throw new Error('missing binary-file warning')
+if (!inventory.warnings.some((warning) => warning.includes('invalid.md'))) throw new Error('missing invalid-UTF-8 warning')
+if (linked && inventory.skills.filter((skill) => skill.name === 'flat-demo').length !== 1) {
+  throw new Error('a symlinked skill alias must be deduplicated by realpath')
+}
 if (!inventory.skills.every((skill) => typeof skill.path === 'string' && skill.path.length > 0)) throw new Error('skills must carry their file paths')
-const projectSkill = inventory.skills.find((skill) => skill.path === projectFile)
+const projectSkill = inventory.skills.find((skill) => skill.path === real(projectFile))
 if (!projectSkill || !projectSkill.project || projectSkill.project.path !== workspace) throw new Error('project skills must carry their project root')
 if (projectSkill.rootPath !== join(workspace, '.dsh', 'skills')) throw new Error('project skills must carry their scan root')
 if (typeof projectSkill.rootDisplayPath !== 'string' || projectSkill.rootDisplayPath.length === 0) throw new Error('skills must carry their display root')
-const userSkill = inventory.skills.find((skill) => skill.path === userFile)
+const userSkill = inventory.skills.find((skill) => skill.path === real(userFile))
 if (!userSkill || userSkill.project !== undefined) throw new Error('user-level skills must not carry a project root')
-console.log('ok inventory lists all roots and skills')
+console.log('ok inventory lists all roots, hidden entries, large files, and realpath identities')
 
 const toggleResponse = await call('/api/dsh-skill-manager/invocation', {
   method: 'POST',
   headers: { 'content-type': 'application/json' },
-  body: JSON.stringify({ path: projectFile, modelInvocable: false }),
+  body: JSON.stringify({ path: projectSkill.path, modelInvocable: false }),
 })
 const toggle = await toggleResponse.json()
 if (toggleResponse.status !== 200 || toggle.ok !== true) throw new Error(`toggle failed: ${JSON.stringify(toggle)}`)
@@ -144,7 +203,7 @@ console.log('ok invocation rewrite writes only the key and emits invalidation')
 const restoreResponse = await call('/api/dsh-skill-manager/invocation', {
   method: 'POST',
   headers: { 'content-type': 'application/json' },
-  body: JSON.stringify({ path: projectFile, modelInvocable: true }),
+  body: JSON.stringify({ path: projectSkill.path, modelInvocable: true }),
 })
 const restore = await restoreResponse.json()
 if (!restore.ok || restore.invocation.modelInvocable !== true) throw new Error('restore failed')

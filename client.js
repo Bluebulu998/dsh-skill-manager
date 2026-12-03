@@ -108,6 +108,13 @@ window.__ModuleLoader__.load({
       return parentIndex <= 0 ? undefined : parent.slice(0, parentIndex)
     }
 
+    // The provider keeps a block scalar's trailing newline, so a raw
+    // description can end in whitespace. Trim it for display only; the parsed
+    // contract stays exactly what the provider reports.
+    function descriptionTextOf(skill) {
+      return typeof skill.description === 'string' ? skill.description.trim() : ''
+    }
+
     // The two invocation keys are the whole policy surface, so they also define
     // the three states a row can be in. Kept as one function: the badge and the
     // filter must never disagree about what "disabled" means.
@@ -173,8 +180,15 @@ window.__ModuleLoader__.load({
       'error.read_failed': '无法读取 SKILL.md。',
       'error.write_failed': '无法写入 SKILL.md。',
       'error.stale_file': '文件在读取后被其他程序修改，请重新扫描后再试。',
+      'error.stale_unverifiable': '宿主无法校验文件版本，已拒绝写入；请重新扫描后再试。',
       'error.frontmatter_missing': '该技能文件没有 YAML frontmatter。',
-      'error.frontmatter_invalid': '改写后 frontmatter 缺少 name 或 description。',
+      'error.frontmatter_invalid': 'YAML frontmatter 无法解析。',
+      'error.frontmatter_missing_name': '该技能文件缺少 name。',
+      'error.frontmatter_invalid_name': '技能 name 不是 kebab-case。',
+      'error.frontmatter_missing_description': '该技能文件缺少 description。',
+      'error.frontmatter_invalid_invocation': '调用开关不是布尔值。',
+      'error.frontmatter_legacy_key': '使用了不支持的旧键名，请改用 disable-model-invocation / user-invocable。',
+      'error.frontmatter_rewrite_failed': '无法安全改写该文件的 frontmatter。',
       'error.read_only_source': '该内置技能位于只读安装目录，不能改写。',
       'error.unknown_root': '该目录不是当前的技能扫描根或项目目录。',
       'error.missing_root': '该目录不存在。',
@@ -234,8 +248,15 @@ window.__ModuleLoader__.load({
       'error.read_failed': 'Could not read the SKILL.md file.',
       'error.write_failed': 'Could not write the SKILL.md file.',
       'error.stale_file': 'The file changed after it was read. Rescan and try again.',
+      'error.stale_unverifiable': 'The host cannot verify the file version, so the write was refused. Rescan and try again.',
       'error.frontmatter_missing': 'This skill file has no YAML frontmatter.',
-      'error.frontmatter_invalid': 'The rewritten frontmatter no longer has a name and description.',
+      'error.frontmatter_invalid': 'The YAML frontmatter could not be parsed.',
+      'error.frontmatter_missing_name': 'This skill file has no name in its frontmatter.',
+      'error.frontmatter_invalid_name': 'The skill name is not kebab-case.',
+      'error.frontmatter_missing_description': 'This skill file has no description in its frontmatter.',
+      'error.frontmatter_invalid_invocation': 'An invocation field is not a boolean.',
+      'error.frontmatter_legacy_key': 'This file uses a legacy invocation key; use disable-model-invocation / user-invocable.',
+      'error.frontmatter_rewrite_failed': 'The frontmatter could not be rewritten safely.',
       'error.read_only_source': 'This bundled skill lives in a read-only install and cannot be rewritten.',
       'error.unknown_root': 'That directory is not a current skill scan root or project folder.',
       'error.missing_root': 'That directory does not exist.',
@@ -971,6 +992,7 @@ window.__ModuleLoader__.load({
                   const references = Array.isArray(skill.references) ? skill.references : []
                   const brokenLinks = references.filter((ref) => ref.exists === false && ref.archive !== true).length
                   const referencedBy = Array.isArray(skill.referencedBy) ? skill.referencedBy : []
+                  const description = descriptionTextOf(skill)
                   return h('div', { key: skill.path, className: 'dsc-row', role: 'row' },
                     h('div', { className: 'dsc-skill' },
                       h('div', { className: 'dsc-skill-title' },
@@ -991,8 +1013,8 @@ window.__ModuleLoader__.load({
                           ? h('span', { className: 'dsc-readonly' }, t('archiveHint'))
                           : null,
                       ),
-                      skill.description
-                        ? h('p', { className: 'dsc-skill-desc', title: skill.description }, skill.description)
+                      description
+                        ? h('p', { className: 'dsc-skill-desc', title: description }, description)
                         : null,
                       h('code', { className: 'dsc-skill-path', title: skill.path }, displaySkillPath(skill, group.project)),
                     ),

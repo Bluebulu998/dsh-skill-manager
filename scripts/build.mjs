@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -22,9 +22,16 @@ if (manifest.dsh?.client?.platform !== 'web') {
 if (manifest.dsh?.client?.immediately !== true) {
   problems.push('dsh.client.immediately must be true')
 }
+if (manifest.dependencies?.yaml !== '2.9.1') {
+  problems.push('dependencies.yaml must be pinned to 2.9.1, the provider version')
+}
 for (const entry of ['index.js', 'client.js', 'cordis.patch.yml', 'icon.svg', 'locale/en.json', 'locale/zh.json']) {
   if (!existsSync(join(root, entry))) problems.push(`missing runtime file: ${entry}`)
 }
+const libFiles = existsSync(join(root, 'lib'))
+  ? readdirSync(join(root, 'lib')).filter((file) => file.endsWith('.js')).map((file) => `lib/${file}`)
+  : []
+if (libFiles.length === 0) problems.push('lib/ has no runtime modules')
 
 for (const [subpath, target] of Object.entries(manifest.exports ?? {})) {
   if (typeof target !== 'string' || target.includes('*')) continue
@@ -53,7 +60,7 @@ if (!insertMatch) {
   problems.push('every inserted id must start with the package name plus a colon')
 }
 
-for (const file of ['index.js', 'client.js']) {
+for (const file of ['index.js', 'client.js', ...libFiles]) {
   try {
     // `stdio: 'inherit'` keeps the child's syntax error visible on the console
     // and avoids piped stdio: the DSH Windows sandbox denies pipe handles, so a

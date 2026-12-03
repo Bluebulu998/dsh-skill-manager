@@ -23,6 +23,7 @@ import { dirname, join, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { TextDecoder } from 'node:util'
 import { parseSkill } from './lib/frontmatter.js'
+import { createInventoryIndex } from './lib/inventory-index.js'
 import { createSkillFile } from './lib/skill-file.js'
 
 /** Stable plugin name used by Cordis diagnostics. */
@@ -578,23 +579,20 @@ function discover(scope) {
   return { roots, skills, warnings }
 }
 
-async function readInventory(scope) {
-  const { roots, skills, warnings } = discover(scope)
-  return {
+/* -------------------------------------------------------------------------- */
+/* Request handlers                                                            */
+/* -------------------------------------------------------------------------- */
+
+/** The page's load and refresh are the only full scans; see the index module. */
+async function handleInventory(index) {
+  const { roots, skills, warnings } = index.read()
+  return jsonResponse(200, {
     ok: true,
     generatedAt: new Date().toISOString(),
     roots,
     skills,
     warnings,
-  }
-}
-
-/* -------------------------------------------------------------------------- */
-/* Request handlers                                                            */
-/* -------------------------------------------------------------------------- */
-
-async function handleInventory(scope) {
-  return jsonResponse(200, await readInventory(scope))
+  })
 }
 
 async function readBody(request) {
@@ -610,13 +608,16 @@ async function readBody(request) {
   if (Buffer.byteLength(text, 'utf8') > MAX_BODY_BYTES) {
     return { error: failure(413, 'body_too_large', 'Request body is too large.') }
   }
+  let value
   try {
-    const value = JSON.parse(text)
-    if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new Error('not an object')
-    return { value }
+    value = JSON.parse(text)
   } catch {
     return { error: failure(400, 'invalid_body', 'Request body is not valid JSON.') }
   }
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return { error: failure(400, 'invalid_body', 'Request body must be a JSON object.') }
+  }
+  return { value }
 }
 
 function assertFlags(value) {
@@ -629,7 +630,7 @@ function assertFlags(value) {
   return Object.keys(next).length > 0 ? next : undefined
 }
 
-async function handleInvocation(scope, request) {
+async function handleInvocation(scope, index, request) {
   const body = await readBody(request)
   if (body.error) return body.error
   if (typeof body.value.path !== 'string' || body.value.path.length === 0) {
@@ -638,9 +639,9 @@ async function handleInvocation(scope, request) {
   const requested = assertFlags(body.value)
   if (!requested) return failure(400, 'invalid_body', 'At least one boolean invocation flag is required.')
 
-  const inventory = await readInventory(scope)
-  const key = normalizePath(body.value.path)
-  const skill = inventory.skills.find((entry) => normalizePath(entry.path) === key)
+  // The index answers with the entry the page already rendered; the writer
+  // re-reads and version-guards the file itself, so this cannot edit stale text.
+  const skill = index.findSkill(body.value.path)
   if (!skill) {
     return failure(404, 'skill_not_found', 'That file is not a skill the current scan roots expose.')
   }
@@ -723,25 +724,20 @@ async function openFolder(scope, path) {
   })
 }
 
-async function handleReveal(scope, request) {
+async function handleReveal(scope, index, request) {
   const body = await readBody(request)
   if (body.error) return body.error
   if (typeof body.value.path !== 'string' || body.value.path.length === 0) {
     return failure(400, 'invalid_body', 'A folder path is required.')
   }
-  const key = normalizePath(body.value.path)
-  const inventory = await readInventory(scope)
-  const root = inventory.roots.find((entry) => normalizePath(entry.path) === key)
   // A project group opens the repository root, which is the parent of its two
   // skill roots and is not itself listed as a scan root.
-  const project = root ? undefined : inventory.roots
-    .map((entry) => entry.project)
-    .find((entry) => entry && normalizePath(entry.path) === key)
-  const target = root ? root.path : project?.path
-  if (typeof target !== 'string' || target.length === 0) {
+  const hit = index.findFolder(body.value.path)
+  if (!hit) {
     return failure(403, 'unknown_root', 'That folder is not a current skill scan root or project folder.')
   }
-  const info = root ? { isDirectory: root.isDirectory } : statDirectory(target)
+  const target = hit.kind === 'scan-root' ? hit.root.path : hit.project.path
+  const info = hit.kind === 'scan-root' ? { isDirectory: hit.root.isDirectory } : statDirectory(target)
   if (!info.isDirectory) return failure(404, 'missing_root', 'That folder does not exist on this machine.')
   if (isArchivePath(target)) {
     return failure(422, 'unsupported_root', 'A directory inside the installation archive cannot be opened in the file manager.')
@@ -775,26 +771,41 @@ export function apply(ctx) {
         return failure(500, 'internal_error', errorMessage(error))
       }
     }
+    const index = createInventoryIndex({
+      scan: () => discover(scope),
+      normalizePath,
+    })
+    // Another surface changed a file: drop the snapshot and rebuild lazily.
+    // Our own writer already re-read and verified the file it edited, and it
+    // emits `fs/observed` with the `edit` actor; that event must not throw the
+    // snapshot away, or every toggle after the first would rescan the disk.
+    if (typeof scope.on === 'function') {
+      // `ctx.on` is owned by the plugin fiber, so it is removed on reload.
+      scope.on('fs/observed', (_target, _observation, actor) => {
+        if (actor?.name === 'edit') return
+        index.invalidate()
+      })
+    }
 
     scope.effect(() => register({
       path: INVENTORY_PATH,
       methods: ['GET'],
       requestBody: 'buffered',
-      fetch: route(async () => await handleInventory(scope)),
+      fetch: route(async () => await handleInventory(index)),
     }), 'skill-manager: inventory route')
 
     scope.effect(() => register({
       path: INVOCATION_PATH,
       methods: ['POST'],
       requestBody: 'buffered',
-      fetch: route(async (request) => await handleInvocation(scope, request)),
+      fetch: route(async (request) => await handleInvocation(scope, index, request)),
     }), 'skill-manager: invocation route')
 
     scope.effect(() => register({
       path: REVEAL_PATH,
       methods: ['POST'],
       requestBody: 'buffered',
-      fetch: route(async (request) => await handleReveal(scope, request)),
+      fetch: route(async (request) => await handleReveal(scope, index, request)),
     }), 'skill-manager: reveal route')
   })
 }

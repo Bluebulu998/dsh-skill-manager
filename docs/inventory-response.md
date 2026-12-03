@@ -25,3 +25,4 @@
 - `skills[].references` / `referencedBy`：引用图的两侧；`archive: true` 的引用不算断链。
 - `skills[].shadowed`：同名覆盖标记，只进 `warnings`，页面不渲染。
 - `warnings`：解析失败、断链等汇总；页面只显示一条通用横幅。
+- 这份响应由 `createInventoryIndex().read()` 全量扫描产生，并替换服务端快照；后续开关 / 打开文件夹只查快照，不会重新生成整份 inventory。

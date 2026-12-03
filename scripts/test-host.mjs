@@ -95,6 +95,7 @@ delete process.env.DSH_BUNDLED_SKILL_DIR
 
 const routes = new Map()
 const events = []
+const listeners = new Map()
 const versions = new Map()
 const fakeFs = {
   async resolve(path) { return { displayPath: path, targetKey: path } },
@@ -139,7 +140,16 @@ const scope = {
     return undefined
   },
   effect(fn) { return fn() },
-  emit(...args) { events.push(args) },
+  on(event, listener) {
+    const list = listeners.get(event) ?? []
+    list.push(listener)
+    listeners.set(event, list)
+    return () => listeners.set(event, (listeners.get(event) ?? []).filter((entry) => entry !== listener))
+  },
+  emit(...args) {
+    events.push(args)
+    for (const listener of listeners.get(args[0]) ?? []) listener(...args.slice(1))
+  },
   logger: { warn: (...args) => console.warn('warn:', ...args) },
 }
 const ctx = { ...scope, inject(_deps, callback) { callback(scope) } }
@@ -186,6 +196,22 @@ const userSkill = inventory.skills.find((skill) => skill.path === real(userFile)
 if (!userSkill || userSkill.project !== undefined) throw new Error('user-level skills must not carry a project root')
 console.log('ok inventory lists all roots, hidden entries, large files, and realpath identities')
 
+// The page lists what the last scan returned, but a skill may appear while the
+// page is open. A missed index lookup rebuilds once instead of answering 404.
+const lateFile = join(userHome, 'skills', 'late-skill.md')
+writeFileSync(lateFile, '---\nname: late-skill\ndescription: Added after the scan\n---\nBody\n', 'utf8')
+const lateToggleResponse = await call('/api/dsh-skill-manager/invocation', {
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({ path: real(lateFile), userInvocable: false }),
+})
+const lateToggle = await lateToggleResponse.json()
+if (lateToggleResponse.status !== 200 || lateToggle.ok !== true) {
+  throw new Error(`a skill created after the scan must still be toggleable: ${JSON.stringify(lateToggle)}`)
+}
+if (!readFileSync(lateFile, 'utf8').includes('user-invocable: false')) throw new Error('late skill was not written')
+console.log('ok a skill created after the scan is found without a refresh')
+
 const toggleResponse = await call('/api/dsh-skill-manager/invocation', {
   method: 'POST',
   headers: { 'content-type': 'application/json' },
@@ -231,6 +257,28 @@ const unknownResponse = await call('/api/dsh-skill-manager/invocation', {
 const unknown = await unknownResponse.json()
 if (unknownResponse.status !== 404 || unknown.code !== 'skill_not_found') throw new Error(`expected skill_not_found, got ${JSON.stringify(unknown)}`)
 console.log('ok unknown paths are rejected')
+
+// A JSON array is well-formed but not a request body; it must not be reported
+// as invalid JSON, or the two 400 causes stay indistinguishable.
+const arrayBodyResponse = await call('/api/dsh-skill-manager/invocation', {
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: '[]',
+})
+const arrayBody = await arrayBodyResponse.json()
+if (arrayBodyResponse.status !== 400 || arrayBody.code !== 'invalid_body' || !arrayBody.message.includes('JSON object')) {
+  throw new Error(`a JSON array body must be rejected as a non-object: ${JSON.stringify(arrayBody)}`)
+}
+const brokenJsonResponse = await call('/api/dsh-skill-manager/invocation', {
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: '{"path":',
+})
+const brokenJson = await brokenJsonResponse.json()
+if (brokenJsonResponse.status !== 400 || brokenJson.code !== 'invalid_body' || !brokenJson.message.includes('not valid JSON')) {
+  throw new Error(`malformed JSON must stay distinguishable from a non-object body: ${JSON.stringify(brokenJson)}`)
+}
+console.log('ok non-object and malformed bodies report separate reasons')
 
 const revealUnknown = await call('/api/dsh-skill-manager/reveal', {
   method: 'POST',

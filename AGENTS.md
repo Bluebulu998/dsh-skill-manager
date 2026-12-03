@@ -22,6 +22,7 @@ cordis.patch.yml       宿主插件行（唯一一行 insert）
 index.js              宿主半：3 条 /api 路由 + 扫描 + 打开目录
 lib/frontmatter.js    frontmatter 解析与改写（yaml 2.9.1，与 provider 同源）
 lib/skill-file.js     技能文件读写（fs 服务 / Node 回退、版本守卫、失效通知）
+lib/inventory-index.js inventory 快照与按规范化路径查询（技能 / 扫描根 / 项目根）
 client.js             浏览器半：侧栏入口 + 主页面（React.createElement，无 JSX/无构建）
 locale/{zh,en}.json   包级 locale 元数据
 icon.svg / README.md  图标、用户文档
@@ -29,7 +30,7 @@ GLOSSARY.md           领域词：技能文件、调用状态、扫描根、来�
 docs/                 低频参考：安装关系、数据流细节、inventory 响应形状、出包校验（不进 tgz）
 scripts/build.mjs     静态检查（清单、exports、依赖钉版本、语法、locale、patch id）
 scripts/pack.mjs      出包：跑测试 + `npm pack` + 校验归档内容（见 §6）
-scripts/test-*.mjs    6 个测试，见 §7
+scripts/test-*.mjs    7 个测试，见 §7
 scripts/probe-local.mjs 对本机真实目录跑一次发现，不开窗口、不写文件
 ```
 
@@ -39,12 +40,13 @@ scripts/probe-local.mjs 对本机真实目录跑一次发现，不开窗口、�
 
 宿主半（`index.js` + `lib/`）：
 
-- `index.js` 负责路由、扫描根推导、扫描和打开目录；`lib/frontmatter.js` 只做纯文本解析/改写；`lib/skill-file.js` 只做一次技能文件编辑（读、版本、写、回读、失效通知）。
+- `index.js` 负责路由、扫描根推导、扫描和打开目录；`lib/frontmatter.js` 只做纯文本解析/改写；`lib/skill-file.js` 只做一次技能文件编辑（读、版本、写、回读、失效通知）；`lib/inventory-index.js` 保存一份扫描快照，按规范化路径回答「哪个技能 / 哪个根」。
 - `apply(ctx)` 在 `ctx.inject(['connection'], ...)` 回调里用 `connection.fetch.register({ path, methods, requestBody:'buffered', fetch })` 注册三条路由：
   - `GET  /api/dsh-skill-manager/inventory`
   - `POST /api/dsh-skill-manager/invocation`
   - `POST /api/dsh-skill-manager/reveal`
 - 三道路由都走连接鉴权；未带凭据直接请求会返回 401（已验证），这是预期行为。
+- `createInventoryIndex({ scan, normalizePath })` 是三条路由共用的查询接缝：`read()` 全量扫描并替换快照（只有 inventory 路由调用），`findSkill(path)` / `findFolder(path)` 只查 map；快照未命中时重建一次。写入成功后不重建，因为条目身份（路径、rootPath）没变，文件内容由 writer 重新读取校验。
 
 浏览器半（`client.js`）：
 
@@ -59,6 +61,8 @@ scripts/probe-local.mjs 对本机真实目录跑一次发现，不开窗口、�
 七个阶段，细节（字段、错误码、正则、版本守卫）见 [`docs/data-flow.md`](docs/data-flow.md)：
 
 1. **根** `providerConfigs()` → 2. **扫描** `discover()` / `scanRoot()` → 3. **解析** `parseSkill()` → 4. **合并与分组** → 5. **写** `createSkillFile()` → 6. **引用图** `scanRouteReferences()` → 7. **打开目录** `reveal`。
+
+查询侧由 `createInventoryIndex()` 收口：`GET /inventory` 的 `read()` 全量扫描并替换快照；`POST /invocation` 与 `POST /reveal` 只用 `findSkill()` / `findFolder()` 查快照，未命中才重建一次。
 
 改哪一段就先读 [`docs/data-flow.md`](docs/data-flow.md) 里对应那一节；页面显示规则以 README 为准。
 
@@ -78,6 +82,7 @@ scripts/probe-local.mjs 对本机真实目录跑一次发现，不开窗口、�
 12. **`app.asar` 只读按路径判断，不按 `source`。** 预设把随包技能挂在 `customSkillDirs` 上，所以它们进 inventory 时 `source` 是 `custom`；只查 `source === 'bundled'` 会让点击写入落到 Electron 的只读 asar 里，最后只报 `write_failed`。`isArchivePath()` 同时用于写保护、`reveal` 和客户端显示。
 13. **内置技能不等于文件系统技能。** 会话里看到的 office、visualize、official-plugins、personalized-pages 等是插件通过 `ctx.skills.registerProvider()` 注册的，没有扫描根；按设计这一页看不到它们（README「限制」里写明了）。asar 里能被扫到的只有预设 `dsh-agent-preset/skills`（当前 `dsh-doc`）。
 14. **搜索是客户端过滤，不是服务端查询。** 只命中 `name` 和 `description`（空格分词、全部命中），高亮由 `highlightText()` 拆 `<mark>`；进入搜索时 `collapsedBeforeSearch` 保存折叠状态并全部展开，搜索中可再收起，清空后恢复。别加 `/api` 搜索路由、别搜路径/正文，也不要让每次按键都重新展开分组。
+15. **invocation / reveal 不要再调 `discover()`。** 两条动作路由都走 `createInventoryIndex()`；全量扫描只属于 `GET /inventory`（页面加载/刷新）和索引未命中后的一次重建。`fs/observed` 订阅会 `invalidate()`，但跳过本插件 writer 发出的 `{ name: 'edit' }` 事件——否则每次开关之后的下一次点击都会重扫。
 
 ## 6. 改完如何生效
 
@@ -102,7 +107,7 @@ npm run pack -- --force   # 同版本覆盖，只在包还没发出去时用
 
 ## 7. 测试与自检
 
-本机 PATH 有 `node` 时直接 `npm test`（6 个 `scripts/test-*.mjs`，最后跑 `scripts/build.mjs`）。没有 `node` 时用运行时自带的 Electron 当 Node：先设 `$env:ELECTRON_RUN_AS_NODE = '1'` 和 `$env:ELECTRON_NO_ASAR = '1'`（asar 的 fs 包装层会把 test-host 里含 `.asar` 的 `mkdir` 拦成 `ENOTDIR`），再把 `npm test` 里的每条命令换成 `& $env:DSH_NODE_EXECUTABLE "<脚本路径>"`。
+本机 PATH 有 `node` 时直接 `npm test`（7 个 `scripts/test-*.mjs`，最后跑 `scripts/build.mjs`）。没有 `node` 时用运行时自带的 Electron 当 Node：先设 `$env:ELECTRON_RUN_AS_NODE = '1'` 和 `$env:ELECTRON_NO_ASAR = '1'`（asar 的 fs 包装层会把 test-host 里含 `.asar` 的 `mkdir` 拦成 `ENOTDIR`），再把 `npm test` 里的每条命令换成 `& $env:DSH_NODE_EXECUTABLE "<脚本路径>"`。
 
 每个测试覆盖什么，看文件顶部的 `/** */` 注释，这里不复述。只想看扫描结果、不开窗口也不写文件：`npm run probe -- "<工作区路径>"`。
 
@@ -114,7 +119,7 @@ npm run pack -- --force   # 同版本覆盖，只在包还没发出去时用
 - 同名覆盖只标记不隐藏；`shadowed` 字段没进 UI。
 - 扫描根只读；增删改根要改预设，页面不提供（打开文件夹按钮以分组为单位，没有根级别的视图）。
 - 不解析 `metadata`；`name`/`description` 必须是非空字符串，写成嵌套结构或非标量会整条丢弃。
-- 扫描仍是同步 `readdirSync`/`readFileSync`，遇到超大 `SKILL.md` 会占用主线程；去掉 1 MiB 上限后这个风险更明显，后续方向是 inventory 缓存 + 异步化。
+- 全量扫描仍是同步 `readdirSync`/`readFileSync`，打开页面或手动刷新会占用主线程；切换开关与打开文件夹已走 inventory 索引，不再重复扫描。去掉 1 MiB 上限后超大文件的风险更明显，后续方向是把首次扫描异步化。
 - 打开目录只支持 Windows（代码里有 darwin/linux 分支但没有在真机验证）。
 - 有 git 仓库（2026-11-28 初始化，分支 `main`）；改前 commit，`git diff` 就是 review。仓库只收本目录，不要把 `node_modules`、`dist` 或 profile 文件提交进来。
 - 下一步：`shadowed` 做成可见徽标并按工作区过滤；分组级批量收起/展开与按项目过滤；Windows 之外验证 `open`/`xdg-open`；若 DSH 提供 scope-aware 的 skills 读取入口，就替换自研扫描。

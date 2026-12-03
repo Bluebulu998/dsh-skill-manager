@@ -10,7 +10,7 @@
    - 目录 → `<dir>/SKILL.md`（目录名不参与身份判定）；文件 → 以 `.md` 结尾（大小写敏感）；
    - 条目按名字排序后再解析，与 provider 的 `discoverRoot` 顺序一致；
    - `.system` 只在 `user-dsh` 根跳过（provider 只对这一根设 `skipSystem: true`）；其它根扫描点开头条目，包括 `.foo` 目录和 `.flat.md`；
-   - 没有单文件大小上限；扫描仍是同步的，超大文件会占用主线程（后续方向是 inventory 缓存 + 异步 `readdir`）；
+   - 没有单文件大小上限；全量扫描是同步的，只发生在页面加载 / 手动刷新和索引未命中后的一次重建，超大文件仍会占用主线程（后续方向是异步 `readdir`）；
    - 非 `trustedHost` 根按 fs 适配器读取：前 8 KiB 含 NUL 视为二进制，非法 UTF-8 整条拒绝；`bundled` 根是 `trustedHost`，按 Node 的宽松解码；
    - 技能 `path` 用 realpath 作为身份，符号链接别名会合并成一条；归档路径保留扫描路径，让 `.asar` 只读判断继续成立。
 3. **解析**：`readSkillFile()` 调 `lib/frontmatter.js` 的 `parseSkill()`，底层是 `yaml@2.9.1`，与当前 provider 同版本。
@@ -38,3 +38,13 @@
    - **disabled 技能的正文不算证据**（`modelInvocable === false` 直接跳过）：模型发现不了的路由不构成路由；用户点名调用属于例外场景，不值得为它建图。
    - 引用图只覆盖技能正文里的路径，`design-library/INDEX.md` 这类**库外索引文件的路径不算**——那需要另一个 lint。
 7. **打开目录**：`POST /reveal` 只接受两种目标——当前扫描根本身，或某个项目根（`roots[].project.path`，即项目分组按钮打开的位置）；路径先 `normalizePath()` 比对，再 `statDirectory()` 判存在，`.asar` 路径直接 422 → `openFolder()`。
+
+## inventory 索引（查询接缝）
+
+`lib/inventory-index.js` 把「全量扫描」和「按路径查一个条目」分开：
+
+- `read()` 全量扫描并替换快照；只有 `GET /inventory`（页面加载 / 刷新）调用。
+- `findSkill(path)` 查技能快照，`findFolder(path)` 查扫描根或项目根；两者都按 `normalizePath()` 建 key，命中就是一次 map 查询。
+- 快照未命中时重建一次，所以页面打开期间新建的技能仍可切换；真正的未知路径不会无限重扫。
+- `POST /invocation` / `POST /reveal` 不再调用 `discover()`。写入成功后也不需要重建：条目的路径和 `rootPath` 没变，文件内容由 `lib/skill-file.js` 重新读取并用版本守卫校验。
+- `apply()` 订阅 `fs/observed`：其它 surface 的变更调用 `invalidate()`，下一次查询重建。本插件 writer 发出的 `{ name: 'edit' }` 事件会跳过，否则每次开关后的下一次点击都会重扫。

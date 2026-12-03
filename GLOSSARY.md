@@ -46,6 +46,12 @@ provider 给扫描根的标签：`user-dsh`、`user-agents`、`custom`、`bundle
 
 禁用模型调用的技能正文不构成引用证据。
 
+## inventory 索引（inventory index）
+
+服务端最近一次全量扫描的快照，按规范化路径索引技能、扫描根和项目根。页面加载 / 刷新时重建；切换开关与打开文件夹只查它，不重扫。
+
+不要把它和「技能注册表」混为一谈：索引来自扫盘，不是 `ctx.skills`。
+
 ## 提供器优先级（provider rank）
 
 provider 用于同名遮蔽的 rank；数值越小优先级越高。

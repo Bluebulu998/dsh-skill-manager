@@ -37,6 +37,7 @@ client.js             浏览器半：侧栏入口 + 主页面（React.createElem
 locale/{zh,en}.json   包级 locale 元数据
 icon.svg / README.md  图标、用户文档
 GLOSSARY.md           领域词：技能文件、调用状态、扫描根、来源、项目组、归档路径、引用图
+docs/                 低频参考：inventory 响应形状、出包校验清单（不进 tgz）
 scripts/build.mjs     静态检查（清单、exports、依赖钉版本、语法、locale、patch id）
 scripts/pack.mjs      出包：跑测试 + `npm pack` + 校验归档内容（见 §6）
 scripts/test-*.mjs    6 个测试，见 §7
@@ -62,23 +63,7 @@ scripts/probe-local.mjs 对本机真实目录跑一次发现，不开窗口、�
 - `main` 用同一个 key 注册页面；
 - 组件卸载时若本面板处于选中状态，调用 `layout.selectPanel(null)` 离开。
 
-响应形状（页面依赖，不要擅自改名）：
-
-```json
-{ "ok": true, "generatedAt": "...",
-  "roots": [{ "path": "...", "displayPath": "~/.dsh/skills", "source": "user-dsh", "rank": 400, "exists": true, "isDirectory": true,
-              "workspaces": [{ "cwd": "...", "title": "..." }],
-              "project": { "path": "D:\\repo", "titles": ["..."] } }],
-  "skills": [{ "name": "...", "description": "...", "path": "...", "rootPath": "...", "rootDisplayPath": "~/.dsh/skills", "source": "...", "provider": "filesystem",
-               "modelInvocable": true, "userInvocable": true, "workspaces": [], "workspaceTitles": [],
-               "project": { "path": "D:\\repo", "titles": ["..."] },
-               "rank": 400, "shadowed": false,
-               "references": [{ "path": "~/.dsh/skills/leaf/SKILL.md", "exists": true }],
-               "referencedBy": ["router-skill"] }],
-  "warnings": ["..."] }
-```
-
-`roots` 仍随 inventory 返回，供服务端 `reveal` 校验和测试使用；页面不渲染扫描根表格（见 §5.7）。`roots` 还可能带 `skipSystem` / `trustedHost`，这是扫描规则元数据，客户端不读。
+响应形状见 [`docs/inventory-response.md`](docs/inventory-response.md)。页面依赖这些字段名，不要擅自改名；`roots` 仍随 inventory 返回，供服务端 `reveal` 校验和测试使用（页面不渲染扫描根表格，见 §5.7）。
 
 ## 4. 数据流
 
@@ -153,9 +138,7 @@ npm run pack -- --force   # 同版本覆盖，只在包还没发出去时用
 ```
 
 - 产物是 `dist/<包名>-<version>.tgz`，`dist/` 与 `*.tgz` 已在 `.gitignore` 里。同版本 tgz 已存在时脚本直接失败：先 `npm version patch --no-git-tag-version`（工作区不干净时 `npm version` 会拒绝，先 commit）或手改 `package.json` 的 `version`。
-- 校验内容：归档里没有 `.git`、`AGENTS.md`、`node_modules`、`dist`；`exports` 的每个目标与 `dsh.bundle.patch` 都真的在包里；`index.js`/`client.js`/`lib/*.js` 的相对 import 都在包里；bare import 必须是 Node builtin、`react` 或 `package.json` 里声明的依赖；`files` 的每个模式都必须匹配到归档里的文件；包内 `package.json` 的 name/version 与工作区一致。
-- `files` 是白名单：新增运行时文件忘了加进去，校验会以 `declared but missing from the archive` 或 `files pattern matches nothing` 失败，而不是发一个到对方机器上才坏的包。
-- `yaml` 是运行时依赖，不会进 tgz；消费者安装 tgz 时由 npm 拉取。`pack.mjs` 会拒绝未声明的 bare import。
+- 归档校验清单、`files` 白名单语义和 `yaml` 依赖的处理见 [`docs/packaging.md`](docs/packaging.md)。
 - 工作区有未提交改动时只警告不失败；看到那条警告就说明这个 tgz 对应不了任何 commit。
 
 ## 7. 测试与自检

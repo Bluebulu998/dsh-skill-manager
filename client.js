@@ -115,6 +115,56 @@ window.__ModuleLoader__.load({
       return typeof skill.description === 'string' ? skill.description.trim() : ''
     }
 
+    // Search only reads what the row shows: name and description. Paths and
+    // bodies would make a result depend on where the skill happens to live.
+    // Whitespace separates terms; every term has to appear in either field.
+    function queryTokensOf(query) {
+      return query.trim().toLowerCase().split(/\s+/).filter((token) => token.length > 0)
+    }
+
+    function matchesQuery(skill, tokens) {
+      if (tokens.length === 0) return true
+      const text = `${skill.name}\n${descriptionTextOf(skill)}`.toLowerCase()
+      return tokens.every((token) => text.includes(token))
+    }
+
+    // Split a string into plain and highlighted pieces. Tokens are already
+    // lower-cased for matching, but the rendered text keeps its original case.
+    function highlightText(text, tokens) {
+      if (tokens.length === 0 || text.length === 0) return text
+      const lower = text.toLowerCase()
+      const ranges = []
+      for (const token of tokens) {
+        let from = 0
+        while (from <= lower.length - token.length) {
+          const index = lower.indexOf(token, from)
+          if (index === -1) break
+          ranges.push([index, index + token.length])
+          from = index + token.length
+        }
+      }
+      if (ranges.length === 0) return text
+      ranges.sort((left, right) => left[0] - right[0] || right[1] - left[1])
+      const merged = []
+      for (const [start, end] of ranges) {
+        const last = merged[merged.length - 1]
+        if (last !== undefined && start <= last[1]) {
+          if (end > last[1]) last[1] = end
+        } else {
+          merged.push([start, end])
+        }
+      }
+      const pieces = []
+      let cursor = 0
+      merged.forEach(([start, end], index) => {
+        if (start > cursor) pieces.push(text.slice(cursor, start))
+        pieces.push(h('mark', { key: `hit-${index}`, className: 'dsc-hit' }, text.slice(start, end)))
+        cursor = end
+      })
+      if (cursor < text.length) pieces.push(text.slice(cursor))
+      return pieces
+    }
+
     // The two invocation keys are the whole policy surface, so they also define
     // the three states a row can be in. Kept as one function: the badge and the
     // filter must never disagree about what "disabled" means.
@@ -146,6 +196,11 @@ window.__ModuleLoader__.load({
       visibilityModel: '模型可见',
       visibilityUser: '仅用户',
       visibilityOff: '已关闭',
+      searchPlaceholder: '搜索技能名或描述',
+      clearSearch: '清空搜索',
+      searchMatches: '找到',
+      noMatch: '没有匹配的技能',
+      noMatchHint: '换个关键词，或清空搜索查看全部技能。',
       stateModel: '模型可见',
       stateUser: '仅用户可调',
       stateOff: '已关闭',
@@ -214,6 +269,11 @@ window.__ModuleLoader__.load({
       visibilityModel: 'Model-visible',
       visibilityUser: 'User only',
       visibilityOff: 'Disabled',
+      searchPlaceholder: 'Search name or description',
+      clearSearch: 'Clear search',
+      searchMatches: 'Showing',
+      noMatch: 'No matching skills',
+      noMatchHint: 'Try another keyword, or clear the search to see every skill.',
       stateModel: 'Model-visible',
       stateUser: 'User only',
       stateOff: 'Disabled',
@@ -310,7 +370,14 @@ window.__ModuleLoader__.load({
   font-size: 13px;
   line-height: 20px;
 }
-.dsc-actions { display: flex; flex: none; align-items: center; gap: 8px; }
+.dsc-actions {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
 .dsc-btn {
   display: inline-flex;
   align-items: center;
@@ -429,7 +496,63 @@ window.__ModuleLoader__.load({
   border: 0.5px solid currentColor;
 }
 .dsc-tag-state.is-off { opacity: 0.55; }
-.dsc-filters { display: flex; gap: 4px; margin-right: 4px; }
+.dsc-filters { display: flex; flex-wrap: wrap; gap: 4px; margin-right: 4px; }
+.dsc-search { position: relative; display: flex; flex: none; align-items: center; }
+.dsc-search-input {
+  box-sizing: border-box;
+  width: 200px;
+  height: 28px;
+  padding: 0 28px 0 10px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: 14px;
+  background: var(--dsw-alias-bg-layer-1);
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  line-height: 20px;
+  -webkit-appearance: none;
+  appearance: none;
+}
+.dsc-search-input::placeholder { color: var(--dsw-alias-label-caption); }
+.dsc-search-input::-webkit-search-cancel-button { display: none; }
+.dsc-search-input:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary);
+  outline-offset: 2px;
+}
+.dsc-search-clear {
+  position: absolute;
+  right: 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--dsw-alias-label-tertiary);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+.dsc-search-clear:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+}
+.dsc-search-clear:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary);
+  outline-offset: 1px;
+}
+.dsc-search-status { margin: 0 4px 12px; }
+.dsc-hit {
+  padding: 0 1px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 20%, transparent);
+  color: inherit;
+}
+.dsc-empty .dsc-btn { margin-top: 12px; }
 .dsc-btn.is-active {
   background: var(--dsw-alias-bg-module-platform);
   color: var(--dsw-alias-label-primary);
@@ -562,6 +685,9 @@ window.__ModuleLoader__.load({
   .dsc-content { padding-inline: 16px; }
   .dsc-row { grid-template-columns: minmax(0, 1fr) 84px 84px; }
   .dsc-toggle label span { display: none; }
+  .dsc-actions { width: 100%; }
+  .dsc-search { flex: 1 1 100%; }
+  .dsc-search-input { width: 100%; }
 }
 `
 
@@ -681,9 +807,14 @@ window.__ModuleLoader__.load({
       const [revealPending, setRevealPending] = React.useState({})
       const [revealErrors, setRevealErrors] = React.useState({})
       const [visibility, setVisibility] = React.useState('all')
+      const [query, setQuery] = React.useState('')
       const [collapsedGroups, setCollapsedGroups] = React.useState({})
       const alive = React.useRef(true)
       const requestId = React.useRef(0)
+      // Search temporarily expands every group so matches cannot hide behind a
+      // collapsed section. The map from before the search is restored on clear.
+      const collapsedBeforeSearch = React.useRef(null)
+      const searchInputRef = React.useRef(null)
 
       React.useEffect(() => {
         alive.current = true
@@ -788,11 +919,37 @@ window.__ModuleLoader__.load({
         }
       }, [t])
 
+      const tokens = React.useMemo(() => queryTokensOf(query), [query])
+      const searching = tokens.length > 0
+
+      // Expanding on the transition into search (not on every keystroke) lets
+      // the user collapse result groups again without the next character
+      // reopening them. Clearing restores exactly what was collapsed before.
+      const changeQuery = React.useCallback((next) => {
+        const wasSearching = query.trim().length > 0
+        const willSearch = next.trim().length > 0
+        if (!wasSearching && willSearch) {
+          collapsedBeforeSearch.current = collapsedGroups
+          setCollapsedGroups({})
+        } else if (wasSearching && !willSearch) {
+          setCollapsedGroups(collapsedBeforeSearch.current || {})
+          collapsedBeforeSearch.current = null
+        }
+        setQuery(next)
+      }, [query, collapsedGroups])
+
+      const clearQuery = React.useCallback(() => {
+        changeQuery('')
+        const input = searchInputRef.current
+        if (input && typeof input.focus === 'function') input.focus()
+      }, [changeQuery])
+
       const groups = React.useMemo(() => {
         if (data === null) return []
         const map = new Map()
         for (const skill of data.skills) {
           if (!matchesVisibility(skill, visibility)) continue
+          if (!matchesQuery(skill, tokens)) continue
           const source = effectiveSource(skill.source || 'custom', skill.path)
           const project = PROJECT_SOURCES.has(source) ? skill.project : undefined
           const projectKey = projectKeyOf(project)
@@ -852,7 +1009,9 @@ window.__ModuleLoader__.load({
           .sort((left, right) => left.rank - right.rank
             || left.label.localeCompare(right.label)
             || left.key.localeCompare(right.key))
-      }, [data, t, visibility])
+      }, [data, t, visibility, tokens])
+
+      const matchCount = groups.reduce((total, group) => total + group.skills.length, 0)
 
       const warningText = data && Array.isArray(data.warnings) && data.warnings.length > 0
         ? t('warnRefresh')
@@ -885,6 +1044,35 @@ window.__ModuleLoader__.load({
                 h('p', { className: 'dsc-subtitle' }, t('subtitle')),
               ),
               h('div', { className: 'dsc-actions' },
+                h('div', { className: 'dsc-search' },
+                  h('input', {
+                    type: 'search',
+                    className: 'dsc-search-input',
+                    ref: searchInputRef,
+                    placeholder: t('searchPlaceholder'),
+                    'aria-label': t('searchPlaceholder'),
+                    value: query,
+                    onChange: (event) => changeQuery(event.target.value),
+                    onKeyDown: (event) => {
+                      // Escape during IME composition belongs to the candidate
+                      // window, not to the search box.
+                      if (event.isComposing === true || event.keyCode === 229) return
+                      if (event.key !== 'Escape' || query.length === 0) return
+                      if (typeof event.preventDefault === 'function') event.preventDefault()
+                      if (typeof event.stopPropagation === 'function') event.stopPropagation()
+                      clearQuery()
+                    },
+                  }),
+                  query.length > 0
+                    ? h('button', {
+                      type: 'button',
+                      className: 'dsc-search-clear',
+                      'aria-label': t('clearSearch'),
+                      title: t('clearSearch'),
+                      onClick: clearQuery,
+                    }, '×')
+                    : null,
+                ),
                 h('div', { className: 'dsc-filters', role: 'group' },
                   [['all', 'visibilityAll'], ['model', 'visibilityModel'], ['user', 'visibilityUser'], ['off', 'visibilityOff']]
                     .map(([value, key]) => h('button', {
@@ -919,11 +1107,26 @@ window.__ModuleLoader__.load({
               ? h('p', { className: 'dsc-hint', role: 'status' }, warningText)
               : null,
 
+            searching && groups.length > 0
+              ? h('p', { className: 'dsc-hint dsc-search-status', role: 'status' },
+                `${t('searchMatches')} ${matchCount} / ${data.skills.length} ${t('skillCount')}`)
+              : null,
+
             data !== null && groups.length === 0
-              ? h('div', { className: 'dsc-empty' },
-                h('strong', null, t('empty')),
-                h('span', null, t('emptyHint')),
-              )
+              ? searching
+                ? h('div', { className: 'dsc-empty', role: 'status' },
+                  h('strong', null, t('noMatch')),
+                  h('span', null, t('noMatchHint')),
+                  h('button', {
+                    type: 'button',
+                    className: 'dsc-btn dsc-btn-quiet',
+                    onClick: clearQuery,
+                  }, t('clearSearch')),
+                )
+                : h('div', { className: 'dsc-empty' },
+                  h('strong', null, t('empty')),
+                  h('span', null, t('emptyHint')),
+                )
               : null,
 
             groups.map((group) => {
@@ -996,7 +1199,7 @@ window.__ModuleLoader__.load({
                   return h('div', { key: skill.path, className: 'dsc-row', role: 'row' },
                     h('div', { className: 'dsc-skill' },
                       h('div', { className: 'dsc-skill-title' },
-                        h('span', { className: 'dsc-skill-name' }, skill.name),
+                        h('span', { className: 'dsc-skill-name' }, highlightText(skill.name, tokens)),
                         h('span', {
                           className: `dsc-tag dsc-tag-state is-${policyStateOf(skill)}`,
                         }, t(`state${policyStateOf(skill) === 'model' ? 'Model' : policyStateOf(skill) === 'user' ? 'User' : 'Off'}`)),
@@ -1014,7 +1217,7 @@ window.__ModuleLoader__.load({
                           : null,
                       ),
                       description
-                        ? h('p', { className: 'dsc-skill-desc', title: description }, description)
+                        ? h('p', { className: 'dsc-skill-desc', title: description }, highlightText(description, tokens))
                         : null,
                       h('code', { className: 'dsc-skill-path', title: skill.path }, displaySkillPath(skill, group.project)),
                     ),

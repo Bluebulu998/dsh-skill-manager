@@ -77,6 +77,7 @@ scripts/probe-local.mjs 对本机真实目录跑一次发现，不开窗口、�
 11. **别根据 GUI 端口/历史 URL 做判断**；每次启动都变。
 12. **`app.asar` 只读按路径判断，不按 `source`。** 预设把随包技能挂在 `customSkillDirs` 上，所以它们进 inventory 时 `source` 是 `custom`；只查 `source === 'bundled'` 会让点击写入落到 Electron 的只读 asar 里，最后只报 `write_failed`。`isArchivePath()` 同时用于写保护、`reveal` 和客户端显示。
 13. **内置技能不等于文件系统技能。** 会话里看到的 office、visualize、official-plugins、personalized-pages 等是插件通过 `ctx.skills.registerProvider()` 注册的，没有扫描根；按设计这一页看不到它们（README「限制」里写明了）。asar 里能被扫到的只有预设 `dsh-agent-preset/skills`（当前 `dsh-doc`）。
+14. **搜索是客户端过滤，不是服务端查询。** 只命中 `name` 和 `description`（空格分词、全部命中），高亮由 `highlightText()` 拆 `<mark>`；进入搜索时 `collapsedBeforeSearch` 保存折叠状态并全部展开，搜索中可再收起，清空后恢复。别加 `/api` 搜索路由、别搜路径/正文，也不要让每次按键都重新展开分组。
 
 ## 6. 改完如何生效
 

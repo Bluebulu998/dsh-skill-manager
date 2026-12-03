@@ -424,4 +424,156 @@ const userReveal = calls.filter((call) => call.path.endsWith('/reveal')).pop()
 if (JSON.parse(userReveal.init.body).path !== 'C:\\Users\\demo\\.dsh\\skills') throw new Error('source group should open its scan root')
 console.log('ok each group has an open-folder button and opens its own folder')
 
+// Search filters by name and description, highlights hits, and restores the
+// pre-search collapse state when cleared.
+const searchInput = () => find(tree, (node) => node.type === 'input'
+  && node.props && node.props.type === 'search')[0]
+const searchSection = (label) => find(tree, (node) => node.props
+  && node.props.className === 'dsc-source-group' && textOf(node).includes(label))[0]
+
+async function searchFor(value) {
+  const box = searchInput()
+  if (!box) throw new Error('search input missing')
+  box.props.onChange({ target: { value } })
+  tree = await settle()
+}
+
+let searchBox = searchInput()
+if (!searchBox) throw new Error('search box missing')
+if (searchBox.props.value !== '') throw new Error('search should start empty')
+if (searchBox.props.placeholder !== '搜索技能名或描述') throw new Error('search placeholder is missing')
+
+await searchFor('OTHER')
+text = textOf(tree)
+if (!text.includes('other-skill')) throw new Error('search hid the matching skill')
+if (text.includes('demo-skill') || text.includes('quiet-skill') || text.includes('packaged-skill')) {
+  throw new Error('search left non-matching skills on screen')
+}
+const otherSearchSection = searchSection('other-skill')
+const otherHits = find(otherSearchSection, (node) => node.type === 'mark').map(textOf)
+if (!otherHits.includes('other')) throw new Error(`name hit was not highlighted: ${otherHits.join(',')}`)
+console.log('ok search filters by name, is case-insensitive and highlights the hit')
+
+// Whitespace separates terms, and the terms may land in different fields.
+await searchFor('other  repository')
+text = textOf(tree)
+if (!text.includes('other-skill') || text.includes('demo-skill')) throw new Error('multi-term search did not narrow the list')
+const otherHitsAgain = find(searchSection('other-skill'), (node) => node.type === 'mark').map(textOf)
+if (!otherHitsAgain.includes('other') || !otherHitsAgain.includes('repository')) {
+  throw new Error(`both terms should be highlighted: ${otherHitsAgain.join(',')}`)
+}
+console.log('ok search terms use AND across name and description')
+
+// A description-only hit still shows the row.
+await searchFor('installation archive')
+text = textOf(tree)
+if (!text.includes('packaged-skill')) throw new Error('description-only search missed the skill')
+if (text.includes('demo-skill') || text.includes('other-skill') || text.includes('quiet-skill')) {
+  throw new Error('description-only search left non-matching skills on screen')
+}
+console.log('ok search finds description-only matches')
+
+// No result gets its own empty state instead of the normal scan-root hint.
+await searchFor('zzz-no-such-skill')
+if (find(tree, (node) => node.props && node.props.className === 'dsc-source-group').length !== 0) {
+  throw new Error('no-match search should hide every group')
+}
+if (!textOf(tree).includes('没有匹配的技能')) throw new Error('no-match empty state missing')
+const clearFromEmpty = find(tree, (node) => node.type === 'button' && textOf(node) === '清空搜索')[0]
+if (!clearFromEmpty) throw new Error('no-match state should offer a clear button')
+clearFromEmpty.props.onClick()
+tree = await settle()
+if (searchInput().props.value !== '') throw new Error('empty-state clear did not reset the query')
+if (!['demo-skill', 'other-skill', 'quiet-skill', 'packaged-skill'].every((name) => textOf(tree).includes(name))) {
+  throw new Error('clearing the search should restore every skill')
+}
+console.log('ok no-match search shows a dedicated empty state with a clear action')
+
+// Escape clears the box instead of leaving the page or doing nothing.
+await searchFor('demo')
+let escaped = false
+searchInput().props.onKeyDown({
+  key: 'Escape',
+  preventDefault: () => { escaped = true },
+  stopPropagation: () => {},
+})
+tree = await settle()
+if (!escaped) throw new Error('Escape should be handled by the search box')
+if (searchInput().props.value !== '') throw new Error('Escape did not clear the search')
+if (!textOf(tree).includes('quiet-skill')) throw new Error('Escape did not restore the list')
+console.log('ok Escape clears the search')
+
+// Search expands a collapsed group; clearing restores the collapsed state.
+let demoSearchSection = searchSection('项目 · Demo workspace')
+let demoCollapse = find(demoSearchSection, (node) => node.type === 'button'
+  && node.props && node.props['aria-label'] === '收起')[0]
+if (!demoCollapse) throw new Error('demo group collapse button missing')
+demoCollapse.props.onClick()
+tree = await settle()
+if (textOf(searchSection('项目 · Demo workspace')).includes('demo-skill')) {
+  throw new Error('collapsing the demo group should hide its skill')
+}
+await searchFor('demo')
+if (!textOf(searchSection('项目 · Demo workspace')).includes('demo-skill')) {
+  throw new Error('search should auto-expand a collapsed group with a match')
+}
+const searchStatus = find(tree, (node) => node.props && typeof node.props.className === 'string'
+  && node.props.className.includes('dsc-search-status'))[0]
+if (!searchStatus || !textOf(searchStatus).includes('1 / 4')) {
+  throw new Error(`search status should count filtered rows: ${searchStatus ? textOf(searchStatus) : 'missing'}`)
+}
+searchInput().props.onChange({ target: { value: '' } })
+tree = await settle()
+if (textOf(searchSection('项目 · Demo workspace')).includes('demo-skill')) {
+  throw new Error('clearing the search should restore the pre-search collapsed group')
+}
+const demoExpand = find(searchSection('项目 · Demo workspace'), (node) => node.type === 'button'
+  && node.props && node.props['aria-label'] === '展开')[0]
+demoExpand.props.onClick()
+tree = await settle()
+console.log('ok search expands collapsed groups and clearing restores the collapse state')
+
+// The user may collapse a result group while searching; clearing still returns
+// to the state from before the search began.
+await searchFor('demo')
+const duringSearchCollapse = find(searchSection('项目 · Demo workspace'), (node) => node.type === 'button'
+  && node.props && node.props['aria-label'] === '收起')[0]
+if (!duringSearchCollapse) throw new Error('search results should still be collapsible')
+duringSearchCollapse.props.onClick()
+tree = await settle()
+if (textOf(searchSection('项目 · Demo workspace')).includes('demo-skill')) {
+  throw new Error('collapsing a result group during search should hide its rows')
+}
+searchInput().props.onChange({ target: { value: '' } })
+tree = await settle()
+if (!textOf(searchSection('项目 · Demo workspace')).includes('demo-skill')) {
+  throw new Error('clearing the search should undo the temporary collapse')
+}
+console.log('ok result groups can be collapsed during search without leaking state')
+
+// Search composes with the visibility filter instead of replacing it.
+await searchFor('demo')
+const userOnlyFilter = find(tree, (node) => node.type === 'button'
+  && node.props && node.props['aria-pressed'] === false && textOf(node) === '仅用户')[0]
+if (!userOnlyFilter) throw new Error('user-only filter missing')
+userOnlyFilter.props.onClick()
+tree = await settle()
+if (textOf(tree).includes('demo-skill')) throw new Error('visibility filter should hide the demo skill')
+if (!textOf(tree).includes('没有匹配的技能')) throw new Error('composed filters should show the no-match state')
+const allFilter = find(tree, (node) => node.type === 'button'
+  && node.props && node.props['aria-pressed'] === false && textOf(node) === '全部')[0]
+allFilter.props.onClick()
+tree = await settle()
+if (!textOf(tree).includes('demo-skill')) throw new Error('resetting the visibility filter should bring the match back')
+const clearHit = find(tree, (node) => node.type === 'button'
+  && node.props && node.props.className === 'dsc-search-clear')[0]
+if (!clearHit) throw new Error('search clear button missing while a query is active')
+clearHit.props.onClick()
+tree = await settle()
+if (searchInput().props.value !== '') throw new Error('search clear button did not reset the query')
+if (!['demo-skill', 'other-skill', 'quiet-skill', 'packaged-skill'].every((name) => textOf(tree).includes(name))) {
+  throw new Error('clearing the query should restore the full list')
+}
+console.log('ok search composes with visibility filters and the clear button resets it')
+
 console.log('all page rendering and interaction checks passed')

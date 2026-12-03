@@ -10,42 +10,9 @@ window.__ModuleLoader__.load({
     const INVOCATION_PATH = '/api/dsh-skill-manager/invocation'
     const REVEAL_PATH = '/api/dsh-skill-manager/reveal'
 
-    // Display order, not provider priority: global roots are the ones a user
-    // reaches for most often, so they lead the page instead of sitting below
-    // every project root.
-    const SOURCE_DISPLAY = {
-      'user-dsh': 10,
-      'user-agents': 20,
-      custom: 30,
-      bundled: 40,
-      'project-dsh': 100,
-      'project-agents': 110,
-    }
-
-    function displayRank(source) {
-      return SOURCE_DISPLAY[source] !== undefined ? SOURCE_DISPLAY[source] : 900
-    }
-
-    function isArchivePath(path) {
-      return typeof path === 'string' && /\.asar([\\/]|$)/i.test(path)
-    }
-
-    // The shipped preset mounts its packaged skills as a custom directory, but
-    // a path inside the installation archive ships with the app: show it as
-    // Bundled so the page does not present it as a user-owned custom root.
-    function effectiveSource(source, path) {
-      return isArchivePath(path) ? 'bundled' : source
-    }
-
-    // Project roots come from the registered workspaces. Grouping them by
-    // source alone puts every repository's `.agents/skills` in one section, so
-    // a project group is keyed by its resolved project root instead.
-    const PROJECT_SOURCES = new Set(['project-dsh', 'project-agents'])
-
-    function projectKeyOf(project) {
-      if (!project || typeof project.path !== 'string' || project.path.length === 0) return undefined
-      return project.path.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
-    }
+    // The page no longer owns display policy: the host sends `displaySource`,
+    // `displayRank`, `readOnly` and `group` for every skill, and this file only
+    // turns those into labels and layout.
 
     function projectTitleOf(project) {
       const titles = Array.isArray(project.titles)
@@ -94,18 +61,6 @@ window.__ModuleLoader__.load({
         }
       }
       return full
-    }
-
-    // A host from before `rootPath` was added still yields enough information to
-    // open the folder of a non-project group: derive the scan root from the file.
-    function scanRootOf(skillPath) {
-      const normalized = skillPath.replace(/\\/g, '/')
-      const index = normalized.lastIndexOf('/')
-      if (index <= 0) return undefined
-      const parent = normalized.slice(0, index)
-      if (normalized.slice(index + 1).toLowerCase() !== 'skill.md') return parent
-      const parentIndex = parent.lastIndexOf('/')
-      return parentIndex <= 0 ? undefined : parent.slice(0, parentIndex)
     }
 
     // The provider keeps a block scalar's trailing newline, so a raw
@@ -950,38 +905,41 @@ window.__ModuleLoader__.load({
         for (const skill of data.skills) {
           if (!matchesVisibility(skill, visibility)) continue
           if (!matchesQuery(skill, tokens)) continue
-          const source = effectiveSource(skill.source || 'custom', skill.path)
-          const project = PROJECT_SOURCES.has(source) ? skill.project : undefined
-          const projectKey = projectKeyOf(project)
-          const key = projectKey ? `project:${projectKey}` : `source:${source}`
+          // Everything here comes from the host's classification; the page
+          // never re-reads `source` or the path to decide a group or read-only
+          // state.
+          const classification = skill.group
+          const key = classification.key
           if (!map.has(key)) {
+            const project = classification.kind === 'project'
             map.set(key, {
               key,
-              source,
-              project: projectKey ? project : undefined,
-              projectPath: projectKey ? project.path : undefined,
-              openPath: projectKey ? project.path : undefined,
+              kind: classification.kind,
+              source: skill.displaySource,
+              project: project ? classification : undefined,
+              projectPath: project ? classification.path : undefined,
+              openPath: project ? classification.path : undefined,
+              openReadOnly: project ? skill.readOnly === true : false,
               roots: new Map(),
-              label: projectKey ? `${t('groupProject')} · ${projectTitleOf(project)}` : sourceLabel(t, source),
-              rank: projectKey ? displayRank('project-dsh') : displayRank(source),
+              label: project
+                ? `${t('groupProject')} · ${projectTitleOf(classification)}`
+                : sourceLabel(t, skill.displaySource),
+              rank: skill.displayRank,
               skills: [],
             })
           }
           const group = map.get(key)
           group.skills.push(skill)
-          // Every source group opens and labels its scan root; a project group
-          // opens the repository itself, which is the parent of both skill roots.
-          // The fallback keeps both working against an older host payload.
-          if (!projectKey) {
-            const rootPath = typeof skill.rootPath === 'string' && skill.rootPath.length > 0
-              ? skill.rootPath
-              : scanRootOf(skill.path)
+          // A project group opens the repository itself; a source group opens
+          // its scan root, which the host already attached to every skill.
+          if (group.kind !== 'project') {
+            const rootPath = skill.rootPath
             if (typeof rootPath === 'string' && rootPath.length > 0) {
-              const rootKey = rootPath.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
-              if (!group.roots.has(rootKey)) {
-                group.roots.set(rootKey, { path: rootPath })
+              if (!group.roots.has(rootPath)) group.roots.set(rootPath, { path: rootPath })
+              if (group.openPath === undefined) {
+                group.openPath = rootPath
+                group.openReadOnly = skill.readOnly === true
               }
-              if (group.openPath === undefined) group.openPath = rootPath
             }
           }
         }
@@ -996,9 +954,11 @@ window.__ModuleLoader__.load({
             const headerTitle = group.projectPath || roots.map((root) => root.path).join('\n')
             return {
               key: group.key,
+              kind: group.kind,
               source: group.source,
               project: group.project,
               openPath: group.openPath,
+              openReadOnly: group.openReadOnly === true,
               label: group.label,
               rank: group.rank,
               headerPath,
@@ -1131,7 +1091,7 @@ window.__ModuleLoader__.load({
 
             groups.map((group) => {
               const isCollapsed = collapsedGroups[group.key] === true
-              const archivedGroup = group.openPath ? isArchivePath(group.openPath) : false
+              const archivedGroup = group.openReadOnly === true
               return h('section', { key: group.key, className: 'dsc-source-group' },
                 h('div', {
                   className: 'dsc-group-head',
@@ -1189,7 +1149,7 @@ window.__ModuleLoader__.load({
                   h('span', { role: 'columnheader' }, t('userColumn')),
                 ),
                 group.skills.map((skill) => {
-                  const archived = isArchivePath(skill.path)
+                  const archived = skill.readOnly === true
                   // The reference graph, computed by the host: how many leaves this
                   // body points at, how many of those are gone, and who points here.
                   const references = Array.isArray(skill.references) ? skill.references : []

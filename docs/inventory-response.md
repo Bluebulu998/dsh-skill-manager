@@ -5,9 +5,13 @@
 ```json
 { "ok": true, "generatedAt": "...",
   "roots": [{ "path": "...", "displayPath": "~/.dsh/skills", "source": "user-dsh", "rank": 400, "exists": true, "isDirectory": true,
+              "displaySource": "user-dsh", "displayRank": 10, "readOnly": false,
+              "group": { "kind": "source", "key": "source:user-dsh", "source": "user-dsh" },
               "workspaces": [{ "cwd": "...", "title": "..." }],
               "project": { "path": "D:\\repo", "titles": ["..."] } }],
   "skills": [{ "name": "...", "description": "...", "path": "...", "rootPath": "...", "rootDisplayPath": "~/.dsh/skills", "source": "...", "provider": "filesystem",
+               "displaySource": "user-dsh", "displayRank": 10, "readOnly": false,
+               "group": { "kind": "source", "key": "source:user-dsh", "source": "user-dsh" },
                "modelInvocable": true, "userInvocable": true, "workspaces": [], "workspaceTitles": [],
                "project": { "path": "D:\\repo", "titles": ["..."] },
                "rank": 400, "shadowed": false,
@@ -20,6 +24,11 @@
 
 - `roots`：服务端 `reveal` 校验和测试依赖它，页面不渲染扫描根表格。
 - `roots[].skipSystem` / `trustedHost`：扫描规则元数据，客户端不读。
+- `displaySource` / `displayRank` / `readOnly` / `group`：宿主的页面分类，根和技能都有。页面只渲染这组字段，不再自己维护来源顺序、归档正则或扫描根推导。
+  - `displaySource`：归档路径显示为 `bundled`，provider 的 `source` 保持不变。
+  - `displayRank`：页面顺序（全局根在前、项目组在后），与 `rank`（provider 同名遮蔽优先级）含义不同。
+  - `readOnly`：路径在 `app.asar` 内时为 `true`；行开关和组头「打开文件夹」都以它为准。
+  - `group`：`{ kind: 'source', key, source }` 或 `{ kind: 'project', key, path, titles }`；同一仓库的 `project-dsh` / `project-agents` 共用一个 `key`。
 - `skills[].path`：非归档路径是 realpath，归档路径保留 `.asar` 段。
 - `skills[].rootPath`：写入沙箱和「打开文件夹」按钮用；`rootDisplayPath` 只用于显示。
 - `skills[].references` / `referencedBy`：引用图的两侧；`archive: true` 的引用不算断链。

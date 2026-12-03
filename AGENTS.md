@@ -23,6 +23,7 @@ index.js              宿主半：3 条 /api 路由 + 扫描 + 打开目录
 lib/frontmatter.js    frontmatter 解析与改写（yaml 2.9.1，与 provider 同源）
 lib/skill-file.js     技能文件读写（fs 服务 / Node 回退、版本守卫、失效通知）
 lib/inventory-index.js inventory 快照与按规范化路径查询（技能 / 扫描根 / 项目根）
+lib/classification.js  页面分类唯一所有者：displaySource / displayRank / readOnly / group
 client.js             浏览器半：侧栏入口 + 主页面（React.createElement，无 JSX/无构建）
 locale/{zh,en}.json   包级 locale 元数据
 icon.svg / README.md  图标、用户文档
@@ -30,7 +31,7 @@ GLOSSARY.md           领域词：技能文件、调用状态、扫描根、来�
 docs/                 低频参考：安装关系、数据流细节、inventory 响应形状、出包校验（不进 tgz）
 scripts/build.mjs     静态检查（清单、exports、依赖钉版本、语法、locale、patch id）
 scripts/pack.mjs      出包：跑测试 + `npm pack` + 校验归档内容（见 §6）
-scripts/test-*.mjs    7 个测试，见 §7
+scripts/test-*.mjs    8 个测试，见 §7
 scripts/probe-local.mjs 对本机真实目录跑一次发现，不开窗口、不写文件
 ```
 
@@ -47,12 +48,14 @@ scripts/probe-local.mjs 对本机真实目录跑一次发现，不开窗口、�
   - `POST /api/dsh-skill-manager/reveal`
 - 三道路由都走连接鉴权；未带凭据直接请求会返回 401（已验证），这是预期行为。
 - `createInventoryIndex({ scan, normalizePath })` 是三条路由共用的查询接缝：`read()` 全量扫描并替换快照（只有 inventory 路由调用），`findSkill(path)` / `findFolder(path)` 只查 map；快照未命中时重建一次。写入成功后不重建，因为条目身份（路径、rootPath）没变，文件内容由 writer 重新读取校验。
+- `lib/classification.js` 是页面分类的唯一所有者：`classifyRoot(root, normalizePath)` 返回 `displaySource` / `displayRank` / `readOnly` / `group`，技能直接继承根的这组字段。客户端只渲染这组字段，不再保留来源顺序表、归档正则或 `scanRootOf()`。
 
 浏览器半（`client.js`）：
 
 - `sidebar.panellist` 注册 id `view-f14b8d9a-skill-manager`、order 20；
 - `main` 用同一个 key 注册页面；
 - 组件卸载时若本面板处于选中状态，调用 `layout.selectPanel(null)` 离开。
+- 页面只渲染宿主给的 `displaySource` / `displayRank` / `readOnly` / `group`；不再保留来源顺序表、`.asar` 正则或 `scanRootOf()` 兜底。
 
 响应形状见 [`docs/inventory-response.md`](docs/inventory-response.md)。页面依赖这些字段名，不要擅自改名；`roots` 仍随 inventory 返回，供服务端 `reveal` 校验和测试使用（页面不渲染扫描根表格，见 §5.7）。
 
@@ -64,6 +67,8 @@ scripts/probe-local.mjs 对本机真实目录跑一次发现，不开窗口、�
 
 查询侧由 `createInventoryIndex()` 收口：`GET /inventory` 的 `read()` 全量扫描并替换快照；`POST /invocation` 与 `POST /reveal` 只用 `findSkill()` / `findFolder()` 查快照，未命中才重建一次。
 
+分类由 `lib/classification.js` 唯一决定：根在 `collectRoots()` 末尾拿到 `displaySource` / `displayRank` / `readOnly` / `group`，技能在 `discover()` 里继承同一组字段。页面不得再从 `source`、路径或项目对象推导这些值。
+
 改哪一段就先读 [`docs/data-flow.md`](docs/data-flow.md) 里对应那一节；页面显示规则以 README 为准。
 
 ## 5. 必须知道的坑（都是踩过的）
@@ -73,13 +78,13 @@ scripts/probe-local.mjs 对本机真实目录跑一次发现，不开窗口、�
 3. **`windowsHide: true` 会连 Explorer 文件夹窗口一起隐藏**（`SW_HIDE`），表现就是"点了没反应"。打开目录必须保持可见窗口。
 4. **Explorer 按逗号/等号拆命令行**，直接传原始路径可能打开别的东西且不报错；必须用 `pathToFileURL(..., { windows:true })` 编码，把非 ASCII 转义还原、`,`/`=` 转义。
 5. **`.asar` 里的目录打不开**：宿主返回 `422 unsupported_root`，客户端按钮直接禁用。
-6. **页面排序 ≠ 提供器优先级。** 客户端用 `SOURCE_DISPLAY`（全局在前：user-dsh、user-agents、custom、bundled，然后 project-*），服务端用 `SOURCE_RANKS` 按提供器 rank 返回；改顺序要同时改这两处，否则分组顺序会不一致。
-7. **扫描根表格已删除。** inventory 仍返回 `roots`（`reveal` 校验和测试依赖它），但页面不渲染；缺失根因此没有专用视图——分组只来自确实有技能的根，空根/不存在根点不到。技能行依赖服务端新增的 `rootPath` 字段（别删）；旧宿主没有 `rootPath` 时客户端用 `scanRootOf()` 从技能文件路径兜底。
+6. **显示顺序只由宿主决定。** `lib/classification.js` 的 `DISPLAY_RANKS` 把全局根排在项目组之前；客户端只读 `displayRank` / `group`，没有第二张来源表。`rank` 只表示 provider 同名遮蔽优先级（数值越小越优先），不要拿它排序页面，也不要在客户端重新判断来源、归档或扫描根。
+7. **扫描根表格已删除。** inventory 仍返回 `roots`（`reveal` 校验和测试依赖它），但页面不渲染；缺失根因此没有专用视图——分组只来自确实有技能的根，空根/不存在根点不到。技能行依赖服务端 `rootPath` 字段（别删）；客户端已不再从技能路径推导扫描根，宿主和页面必须一起重载。
 8. **frontmatter 由 `yaml@2.9.1` 解析，和 provider 同版本。** 不要再手写 YAML 子集；引号键、锚点、块标量都交给库。BOM 和旧 camelCase invocation 键会被拒绝，这是 provider 的行为，不是 bug。遇到"页面不显示但模型能看到"的技能，先看 `warnings` 里的具体原因（`parseSkill` 的 code 映射成中文）。
 9. **`yaml` 是插件第一个运行时依赖。** `package.json` 精确钉在 `2.9.1`；本地开发要在插件目录 `npm install`，打包后的消费者由 npm 安装依赖。`pack.mjs` 会拒绝未声明的 bare import。
 10. **页面文案在两处**：`client.js` 的 `ZH`/`EN` 字典，以及 `locale/*.json` 的包元数据。改文案改前者。
 11. **别根据 GUI 端口/历史 URL 做判断**；每次启动都变。
-12. **`app.asar` 只读按路径判断，不按 `source`。** 预设把随包技能挂在 `customSkillDirs` 上，所以它们进 inventory 时 `source` 是 `custom`；只查 `source === 'bundled'` 会让点击写入落到 Electron 的只读 asar 里，最后只报 `write_failed`。`isArchivePath()` 同时用于写保护、`reveal` 和客户端显示。
+12. **`app.asar` 只读按路径判断，不按 `source`。** 预设把随包技能挂在 `customSkillDirs` 上，所以它们进 inventory 时 `source` 是 `custom`；只查 `source === 'bundled'` 会让点击写入落到 Electron 的只读 asar 里，最后只报 `write_failed`。`isArchivePath()` 现在归 `lib/classification.js` 所有：宿主用它决定 `displaySource: 'bundled'` / `readOnly`，写保护和 `reveal` 也用它；客户端只读 `readOnly`。
 13. **内置技能不等于文件系统技能。** 会话里看到的 office、visualize、official-plugins、personalized-pages 等是插件通过 `ctx.skills.registerProvider()` 注册的，没有扫描根；按设计这一页看不到它们（README「限制」里写明了）。asar 里能被扫到的只有预设 `dsh-agent-preset/skills`（当前 `dsh-doc`）。
 14. **搜索是客户端过滤，不是服务端查询。** 只命中 `name` 和 `description`（空格分词、全部命中），高亮由 `highlightText()` 拆 `<mark>`；进入搜索时 `collapsedBeforeSearch` 保存折叠状态并全部展开，搜索中可再收起，清空后恢复。别加 `/api` 搜索路由、别搜路径/正文，也不要让每次按键都重新展开分组。
 15. **invocation / reveal 不要再调 `discover()`。** 两条动作路由都走 `createInventoryIndex()`；全量扫描只属于 `GET /inventory`（页面加载/刷新）和索引未命中后的一次重建。`fs/observed` 订阅会 `invalidate()`，但跳过本插件 writer 发出的 `{ name: 'edit' }` 事件——否则每次开关之后的下一次点击都会重扫。
@@ -107,7 +112,7 @@ npm run pack -- --force   # 同版本覆盖，只在包还没发出去时用
 
 ## 7. 测试与自检
 
-本机 PATH 有 `node` 时直接 `npm test`（7 个 `scripts/test-*.mjs`，最后跑 `scripts/build.mjs`）。没有 `node` 时用运行时自带的 Electron 当 Node：先设 `$env:ELECTRON_RUN_AS_NODE = '1'` 和 `$env:ELECTRON_NO_ASAR = '1'`（asar 的 fs 包装层会把 test-host 里含 `.asar` 的 `mkdir` 拦成 `ENOTDIR`），再把 `npm test` 里的每条命令换成 `& $env:DSH_NODE_EXECUTABLE "<脚本路径>"`。
+本机 PATH 有 `node` 时直接 `npm test`（8 个 `scripts/test-*.mjs`，最后跑 `scripts/build.mjs`）。没有 `node` 时用运行时自带的 Electron 当 Node：先设 `$env:ELECTRON_RUN_AS_NODE = '1'` 和 `$env:ELECTRON_NO_ASAR = '1'`（asar 的 fs 包装层会把 test-host 里含 `.asar` 的 `mkdir` 拦成 `ENOTDIR`），再把 `npm test` 里的每条命令换成 `& $env:DSH_NODE_EXECUTABLE "<脚本路径>"`。
 
 每个测试覆盖什么，看文件顶部的 `/** */` 注释，这里不复述。只想看扫描结果、不开窗口也不写文件：`npm run probe -- "<工作区路径>"`。
 

@@ -6,6 +6,7 @@
    - 直接挂载的 `dsh-skill-filesystem` 行：用合并后的 config。
    - 预设行（`dsh-agent-preset`）：技能提供器在其 `config.plugins` 子列表里，逐个子行读 `config`。
    - 预设里的 `customSkillDirs` 可能是 `!!js` 表达式，读不成字符串；`skippedCustom` 计数后回退到 `packagedPresetSkillsDir()`（由 `DSH_INSTALL_DIR` 推到的 `dsh-agent-preset/skills`）。
+   - 根收集完后由 `lib/classification.js` 的 `classifyRoot()` 附上 `displaySource` / `displayRank` / `readOnly` / `group`；技能继承同一组字段。归档根显示为 `bundled`（provider 的 `source` 仍是 `custom`），`displayRank` 是页面顺序（全局在前），与 `rank`（同名遮蔽优先级）无关。页面只渲染这些字段，不再自己判断来源顺序、归档或扫描根。
 2. **扫描**：`discover()` 按根逐个 `scanRoot()`，规则与本地提供器一致：
    - 目录 → `<dir>/SKILL.md`（目录名不参与身份判定）；文件 → 以 `.md` 结尾（大小写敏感）；
    - 条目按名字排序后再解析，与 provider 的 `discoverRoot` 顺序一致；
@@ -22,7 +23,7 @@
 4. **合并**：按 `normalizePath(path)` 去重并合并 workspaces；同名冲突按根 rank 标 `shadowed`（字段没进 UI，只有 warning）。项目根由 `collectRoots()` 附上 `project: { path, titles }`（`nearestProjectRoot()` 解析出的仓库根，标题来自注册工作区），技能继承同一个对象。
 
    改分组相关代码时只需要记住这几条约束（显示规则本身见 README）：
-   - 客户端按 `project.path` 把 `project-dsh` / `project-agents` 合成一个「项目 · 标题」组，不同仓库不混；
+   - 客户端按 `skill.group.key` 分组：同一仓库的 `project-dsh` / `project-agents` 共用一个 `project:<realpath>` key，不同仓库不混；来源组用 `source:<displaySource>`，归档根因此进 `bundled` 组；
    - 组头整行可点击折叠，但组内的「打开文件夹」按钮不能触发折叠：`onClick` 里用 `target.closest('button')` 拦掉；
    - 折叠状态按 `group.key` 存在 `collapsedGroups` 里，只隐藏该组技能列表；
    - 行内路径用 `displaySkillPath()`（项目组相对仓库根，其余相对主目录并缩成 `~`，由 `shortenHome()` / `rootDisplayPath` 算），完整路径挂在 `title` 上。

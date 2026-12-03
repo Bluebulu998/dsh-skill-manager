@@ -40,6 +40,8 @@ provider 给扫描根的标签：`user-dsh`、`user-agents`、`custom`、`bundle
 
 位于 `app.asar` 内的路径。只读；不能打开文件夹；Node 在归档外看不见它。
 
+宿主把它分类为 `displaySource: 'bundled'` 且 `readOnly: true`，页面只读这两个字段，不再自己匹配 `.asar`。
+
 ## 引用图（reference graph）
 
 从模型可调用技能正文里的技能文件路径，指向目标的边。目标不存在且不在归档内时记为断链。
@@ -52,6 +54,12 @@ provider 给扫描根的标签：`user-dsh`、`user-agents`、`custom`、`bundle
 
 不要把它和「技能注册表」混为一谈：索引来自扫盘，不是 `ctx.skills`。
 
+## 页面分类（page classification）
+
+宿主为每个根和技能附上的 `displaySource` / `displayRank` / `readOnly` / `group`。页面只渲染这组字段，不再自己维护来源顺序、归档正则或扫描根推导。
+
+分类只有一个所有者：`lib/classification.js`。
+
 ## 提供器优先级（provider rank）
 
 provider 用于同名遮蔽的 rank；数值越小优先级越高。
@@ -60,4 +68,4 @@ provider 用于同名遮蔽的 rank；数值越小优先级越高。
 
 ## 显示顺序（display order）
 
-页面的分组排序：全局根在前，项目组在后。它属于展示策略，不是 provider 优先级。
+页面的分组排序：全局根在前，项目组在后。由宿主 `lib/classification.js` 计算成 `displayRank` / `group`，页面只渲染。它属于展示策略，不是 provider 优先级。

@@ -22,6 +22,7 @@ import { homedir } from 'node:os'
 import { dirname, join, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { TextDecoder } from 'node:util'
+import { classifyRoot, isArchivePath, providerRankOf } from './lib/classification.js'
 import { parseSkill } from './lib/frontmatter.js'
 import { createInventoryIndex } from './lib/inventory-index.js'
 import { createSkillFile } from './lib/skill-file.js'
@@ -38,15 +39,6 @@ const REVEAL_PATH = '/api/dsh-skill-manager/reveal'
 
 const MAX_BODY_BYTES = 64 * 1024
 const REVEAL_SPAWN_TIMEOUT_MS = 1500
-
-const SOURCE_RANKS = {
-  'project-dsh': 100,
-  'project-agents': 200,
-  custom: 300,
-  'user-dsh': 400,
-  'user-agents': 500,
-  bundled: 600,
-}
 
 const BINARY_SAMPLE_BYTES = 8192
 
@@ -105,11 +97,6 @@ function statDirectory(path) {
   } catch {
     return { exists: false, isDirectory: false }
   }
-}
-
-/** True for a path that points inside an Electron `app.asar` archive. */
-function isArchivePath(value) {
-  return typeof value === 'string' && /\.asar([\\/]|$)/i.test(value)
 }
 
 function nearestProjectRoot(start) {
@@ -280,7 +267,7 @@ function collectRoots(scope) {
       path,
       displayPath: shortenHome(path),
       source,
-      rank: SOURCE_RANKS[source] ?? 999,
+      rank: providerRankOf(source),
       exists: info.exists,
       isDirectory: info.isDirectory,
       workspaces: workspace ? [workspace] : [],
@@ -327,6 +314,10 @@ function collectRoots(scope) {
   }
 
   roots.sort((left, right) => left.rank - right.rank || left.path.localeCompare(right.path))
+  // Classify after every root exists: a path can be added once and have a
+  // project attached by a later provider config, and both the root and its
+  // skills must agree on the group.
+  for (const root of roots) Object.assign(root, classifyRoot(root, normalizePath))
   return { roots, workspaces, configs }
 }
 
@@ -508,6 +499,13 @@ function discover(scope) {
         rootDisplayPath: root.displayPath,
         source: root.source,
         provider: 'filesystem',
+        // The host is the only place a provider source becomes a page
+        // category; spreading the root's classification keeps every skill in a
+        // source group on the same display rank and read-only decision.
+        displaySource: root.displaySource,
+        displayRank: root.displayRank,
+        readOnly: root.readOnly,
+        group: root.group,
         modelInvocable: skill.modelInvocable,
         userInvocable: skill.userInvocable,
         workspaces: root.workspaces.map((workspace) => workspace.cwd),

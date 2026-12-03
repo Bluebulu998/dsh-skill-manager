@@ -194,6 +194,52 @@ if (projectSkill.rootPath !== join(workspace, '.dsh', 'skills')) throw new Error
 if (typeof projectSkill.rootDisplayPath !== 'string' || projectSkill.rootDisplayPath.length === 0) throw new Error('skills must carry their display root')
 const userSkill = inventory.skills.find((skill) => skill.path === real(userFile))
 if (!userSkill || userSkill.project !== undefined) throw new Error('user-level skills must not carry a project root')
+
+// Classification is the host's job: every root and skill arrives with the page
+// fields, and the archive root is bundled/read-only even though its provider
+// source is custom.
+if (!inventory.roots.every((root) => typeof root.displaySource === 'string'
+  && typeof root.displayRank === 'number'
+  && typeof root.readOnly === 'boolean'
+  && root.group && typeof root.group.key === 'string')) {
+  throw new Error('every root must carry displaySource/displayRank/readOnly/group')
+}
+if (!inventory.skills.every((skill) => typeof skill.displaySource === 'string'
+  && typeof skill.displayRank === 'number'
+  && typeof skill.readOnly === 'boolean'
+  && skill.group && typeof skill.group.key === 'string')) {
+  throw new Error('every skill must carry displaySource/displayRank/readOnly/group')
+}
+const projectRootEntry = inventory.roots.find((root) => root.source === 'project-dsh')
+if (!projectRootEntry || projectRootEntry.displayRank !== 100 || projectRootEntry.rank !== 100) {
+  throw new Error('a project root must keep provider rank separate from display rank')
+}
+const userRootEntry = inventory.roots.find((root) => root.source === 'user-dsh')
+if (!userRootEntry || userRootEntry.displayRank !== 10 || userRootEntry.rank !== 400) {
+  throw new Error('a user root must display first while keeping its provider rank')
+}
+const archiveRootEntry = inventory.roots.find((root) => root.source === 'custom')
+if (!archiveRootEntry || archiveRootEntry.displaySource !== 'bundled' || archiveRootEntry.readOnly !== true) {
+  throw new Error('an archive root must be classified as bundled and read-only')
+}
+if (archiveRootEntry.group.key !== 'source:bundled' || archiveRootEntry.group.kind !== 'source') {
+  throw new Error('an archive root must join the bundled source group')
+}
+if (projectSkill.displaySource !== 'project-dsh' || projectSkill.displayRank !== 100 || projectSkill.readOnly !== false) {
+  throw new Error('a project skill must carry its classified display fields')
+}
+if (projectSkill.group.kind !== 'project' || projectSkill.group.path !== workspace) {
+  throw new Error('a project skill must carry its project group')
+}
+if (userSkill.displayRank !== 10 || userSkill.group.key !== 'source:user-dsh') {
+  throw new Error('a user skill must carry its source group')
+}
+const packagedSkill = inventory.skills.find((skill) => skill.path === archiveFile)
+if (!packagedSkill || packagedSkill.displaySource !== 'bundled' || packagedSkill.readOnly !== true) {
+  throw new Error('a packaged skill must be bundled and read-only')
+}
+if (packagedSkill.group.key !== 'source:bundled') throw new Error('a packaged skill must join the bundled group')
+console.log('ok roots and skills arrive with host classification')
 console.log('ok inventory lists all roots, hidden entries, large files, and realpath identities')
 
 // The page lists what the last scan returned, but a skill may appear while the

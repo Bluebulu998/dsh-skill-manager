@@ -15,6 +15,8 @@
                "modelInvocable": true, "userInvocable": true, "workspaces": [], "workspaceTitles": [],
                "project": { "path": "D:\\repo", "titles": ["..."] },
                "rank": 400, "shadowed": false,
+               "registry": { "source": "mattpocock/skills", "sourceType": "github", "sourceUrl": "https://github.com/mattpocock/skills.git",
+                             "pluginName": "mattpocock-skills", "commit": "9169c92...", "installedAt": "2026-12-02T21:56:00.213Z", "scope": "global" },
                "references": [{ "path": "~/.dsh/skills/leaf/SKILL.md", "exists": true }],
                "referencedBy": ["router-skill"] }],
   "warnings": ["..."] }
@@ -33,5 +35,6 @@
 - `skills[].rootPath`：写入沙箱和「打开文件夹」按钮用；`rootDisplayPath` 只用于显示。
 - `skills[].references` / `referencedBy`：引用图的两侧；`archive: true` 的引用不算断链。
 - `skills[].shadowed`：同名覆盖标记，只进 `warnings`，页面不渲染。
+- `skills[].registry`：**只有 `skills` CLI 装过的技能才有这个字段**，内容取自锁文件：该技能的来源仓库（`source`）、仓库类型与地址（`sourceType` / `sourceUrl`）、所属插件（`pluginName`）、提交（`commit`）、安装时间（`installedAt`），以及锁的归属（`scope`：`global` / `project`）。手动复制安装的技能没有锁条目，因此没有这个字段，页面也不会显示来源徽标。
 - `warnings`：解析失败、断链等汇总；页面只显示一条通用横幅。
 - 这份响应由 `createInventoryIndex().read()` 全量扫描产生，并替换服务端快照；后续开关 / 打开文件夹只查快照，不会重新生成整份 inventory。

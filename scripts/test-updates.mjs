@@ -14,12 +14,14 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createSkillFile } from '../lib/skill-file.js'
 import {
+  collectRegistry,
   collectScopes,
   createCliRunner,
   createSkillUpdates,
   globalLockPath,
   parseCheckOutput,
   readLock,
+  registryEntryOf,
 } from '../lib/skill-updates.js'
 
 const root = mkdtempSync(join(tmpdir(), 'dsh-skill-manager-updates-'))
@@ -84,6 +86,59 @@ assert.equal(readLock(join(root, 'missing.json')).found, false, 'a missing lock 
 assert.deepEqual(collectScopes({ projects: [], agentsHome, env: {}, home: join(root, 'empty-home') }), [],
   'no lock anywhere means no scope')
 console.log('ok scope collection reads the global and project lock files')
+
+/* -------------------------------------------------------------------------- */
+/* registry (the source a skill was installed from)                          */
+/* -------------------------------------------------------------------------- */
+
+const registry = collectRegistry({
+  roots: [{ path: join(agentsHome, 'skills') }],
+  agentsHomes: [agentsHome],
+  projects: [projectA],
+  env: {},
+  home,
+})
+const globalHit = registryEntryOf(registry, {
+  name: 'architect',
+  path: join(agentsHome, 'skills', 'architect', 'SKILL.md'),
+  rootPath: join(agentsHome, 'skills'),
+})
+assert.ok(globalHit, 'a skill in the global lock directory must resolve to its entry')
+assert.equal(globalHit.entry.source, 'nagi-studio/skills')
+assert.equal(globalHit.scope, 'global')
+
+const projectHit = registryEntryOf(registry, {
+  name: 'demo-skill',
+  path: join(projectA, '.agents', 'skills', 'demo-skill', 'SKILL.md'),
+  rootPath: join(projectA, '.agents', 'skills'),
+})
+assert.ok(projectHit, 'a skill in a project lock directory must resolve to its entry')
+assert.equal(projectHit.entry.source, 'owner/repo')
+assert.equal(projectHit.scope, 'project')
+
+// A hand-copied skill shares the directory but has no lock entry.
+assert.equal(registryEntryOf(registry, {
+  name: 'hand-copied',
+  path: join(agentsHome, 'skills', 'hand-copied', 'SKILL.md'),
+  rootPath: join(agentsHome, 'skills'),
+}), undefined, 'a skill the CLI did not install has no source')
+
+// The lock keys skills by name, but the directory may use another name.
+const renamedHit = registryEntryOf(registry, {
+  name: 'different-name',
+  path: join(agentsHome, 'skills', 'architect', 'SKILL.md'),
+  rootPath: join(agentsHome, 'skills'),
+})
+assert.ok(renamedHit, 'the directory name is used when the skill name does not match')
+assert.equal(renamedHit.entry.source, 'nagi-studio/skills')
+
+// A root outside every lock directory never resolves to a foreign entry.
+assert.equal(registryEntryOf(registry, {
+  name: 'architect',
+  path: join(projectB, '.agents', 'skills', 'architect', 'SKILL.md'),
+  rootPath: join(projectB, '.agents', 'skills'),
+}), undefined, 'a root with no lock file has no source')
+console.log('ok the registry resolves a skill to the repository it came from')
 
 /* -------------------------------------------------------------------------- */
 /* runner argument guard                                                       */

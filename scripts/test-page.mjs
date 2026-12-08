@@ -94,6 +94,15 @@ const inventoryPayload = {
       workspaces: ['D:\\work'],
       workspaceTitles: ['Demo workspace'],
       project: { path: 'D:\\work', titles: ['Demo workspace'] },
+      registry: {
+        source: 'mattpocock/skills',
+        sourceType: 'github',
+        sourceUrl: 'https://github.com/mattpocock/skills.git',
+        pluginName: 'mattpocock-skills',
+        commit: '9169c92c5e536f285f006f878095963b4afc675e',
+        installedAt: '2026-12-02T21:56:00.213Z',
+        scope: 'project',
+      },
     },
     {
       name: 'other-skill',
@@ -379,6 +388,24 @@ if (!archiveChip || textOf(archiveChip) !== ARCHIVE_ROOT) throw new Error('bundl
 const packagedPath = pathOf(rowFor(archiveGroup, 'packaged-skill'))
 if (!packagedPath || textOf(packagedPath) !== `${ARCHIVE_ROOT}\\packaged-skill`) throw new Error(`bundled row should use its root-relative path, got ${packagedPath && textOf(packagedPath)}`)
 console.log('ok page renders skills, global-first groups and source labels')
+
+// A skill the skills CLI installed shows the repository it came from; a skill
+// without a lock entry shows no source badge.
+const registryBadges = find(tree, (node) => node.props
+  && typeof node.props.className === 'string' && node.props.className.includes('dsc-tag-registry'))
+if (registryBadges.length !== 1) throw new Error(`expected one registry badge, got ${registryBadges.length}`)
+if (textOf(registryBadges[0]) !== 'mattpocock/skills') {
+  throw new Error(`the badge should name the source repository, got ${textOf(registryBadges[0])}`)
+}
+const badgeTitle = registryBadges[0].props.title
+if (!badgeTitle.includes('https://github.com/mattpocock/skills.git')) throw new Error('the badge tooltip should carry the source url')
+if (!badgeTitle.includes('mattpocock-skills')) throw new Error('the badge tooltip should carry the plugin name')
+if (!badgeTitle.includes('9169c92')) throw new Error('the badge tooltip should carry the short commit')
+if (!badgeTitle.includes('2026-12-02')) throw new Error('the badge tooltip should carry the install date')
+const demoBadge = find(demoRow, (node) => node.props
+  && typeof node.props.className === 'string' && node.props.className.includes('dsc-tag-registry'))
+if (demoBadge.length !== 1) throw new Error('the badge should sit on the skill row')
+console.log('ok a registered skill shows the repository it was installed from')
 
 // A group header can collapse its own skill list and expand it again.
 const collapseButton = find(projectGroup, (node) => node.type === 'button' && node.props && node.props['aria-label'] === '收起')[0]

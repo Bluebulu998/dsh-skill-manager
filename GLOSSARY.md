@@ -32,6 +32,14 @@ provider 给扫描根的标签：`user-dsh`、`user-agents`、`custom`、`bundle
 
 页面可以为了显示把归档路径标成 `bundled`，但 inventory 返回的 `source` 保持 provider 的值。
 
+## 登记来源（registry）
+
+`skills` CLI 装技能时会把来源写进锁文件（全局 `~/.agents/.skill-lock.json`，项目 `skills-lock.json`）。宿主把这条来源挂到技能上，字段名 `registry`：来源仓库、仓库类型与地址、插件名、提交、安装时间，以及锁的归属（`global` / `project`）。
+
+只有锁文件登记过的技能才有 `registry`；手动复制安装的技能没有锁条目，因此没有这个字段。页面上它表现为技能名旁的来源徽标。
+
+不要把它和「来源（source）」混为一谈：`source` 是 provider 给扫描根的标签（`user-dsh`、`custom` 等），`registry` 是这个技能从哪个仓库装来的。
+
 ## 项目组（project group）
 
 页面按 `project.path` 合并 `project-dsh` 和 `project-agents` 得到的分组。不同仓库不合并。

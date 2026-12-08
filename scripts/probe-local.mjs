@@ -63,6 +63,7 @@ for (const skill of inventory.skills) {
     references.length > 0 ? `refs=${references.length}` : '',
     broken > 0 ? `broken=${broken}` : '',
     referencedBy.length > 0 ? `by=${referencedBy.join(',')}` : '',
+    skill.registry ? `registry=${skill.registry.source ?? skill.registry.sourceUrl}` : '',
   ].filter((part) => part.length > 0).join(' ')
   console.log(`  ${skill.name.padEnd(28)} ${skill.source.padEnd(15)} ${flags}${graph ? ` ${graph}` : ''}`)
 }

@@ -72,6 +72,42 @@ window.__ModuleLoader__.load({
       return typeof skill.description === 'string' ? skill.description.trim() : ''
     }
 
+    // A skill the `skills` CLI installed carries the repository it came from.
+    // Only registered skills have one: a hand-copied skill has no lock entry.
+    function registryOf(skill) {
+      const registry = skill && skill.registry
+      if (!registry || typeof registry !== 'object') return undefined
+      const source = typeof registry.source === 'string' ? registry.source.trim() : ''
+      const sourceUrl = typeof registry.sourceUrl === 'string' ? registry.sourceUrl.trim() : ''
+      if (source.length === 0 && sourceUrl.length === 0) return undefined
+      return { ...registry, source, sourceUrl }
+    }
+
+    // The badge shows the repository; the tooltip carries the rest of the
+    // registration facts, one per line.
+    function registryLabelOf(registry) {
+      if (registry.source.length > 0) return registry.source
+      return registry.sourceUrl
+    }
+
+    function registryTitleOf(t, registry) {
+      const lines = []
+      if (registry.source.length > 0) lines.push(`${t('registrySource')}: ${registry.source}`)
+      if (registry.sourceUrl.length > 0) lines.push(registry.sourceUrl)
+      if (typeof registry.pluginName === 'string' && registry.pluginName.length > 0) {
+        lines.push(`${t('registryPlugin')}: ${registry.pluginName}`)
+      }
+      if (typeof registry.commit === 'string' && registry.commit.length > 0) {
+        lines.push(`${t('registryCommit')}: ${registry.commit.slice(0, 7)}`)
+      }
+      if (typeof registry.installedAt === 'string' && registry.installedAt.length > 0) {
+        lines.push(`${t('registryInstalled')}: ${registry.installedAt.slice(0, 10)}`)
+      }
+      if (registry.scope === 'global') lines.push(t('registryScopeGlobal'))
+      else if (registry.scope === 'project') lines.push(t('registryScopeProject'))
+      return lines.join('\n')
+    }
+
     // Search only reads what the row shows: name and description. Paths and
     // bodies would make a result depend on where the skill happens to live.
     // Whitespace separates terms; every term has to appear in either field.
@@ -190,6 +226,12 @@ window.__ModuleLoader__.load({
       refreshPending: '已保存。技能列表的刷新稍有延迟，模型将在下一次扫描后看到新状态。',
       skillCount: '个技能',
       sourceLabel: '来源',
+      registrySource: '来源仓库',
+      registryPlugin: '插件',
+      registryCommit: '提交',
+      registryInstalled: '安装于',
+      registryScopeGlobal: '全局',
+      registryScopeProject: '项目',
       groupProject: '项目',
       collapseGroup: '收起',
       expandGroup: '展开',
@@ -282,6 +324,12 @@ window.__ModuleLoader__.load({
       refreshPending: 'Saved. The list refresh is slightly delayed; the model will see the new state after the next scan.',
       skillCount: 'skills',
       sourceLabel: 'Source',
+      registrySource: 'Source repo',
+      registryPlugin: 'Plugin',
+      registryCommit: 'Commit',
+      registryInstalled: 'Installed',
+      registryScopeGlobal: 'Global',
+      registryScopeProject: 'Project',
       groupProject: 'Project',
       collapseGroup: 'Collapse',
       expandGroup: 'Expand',
@@ -491,6 +539,10 @@ window.__ModuleLoader__.load({
   border: 0.5px solid currentColor;
 }
 .dsc-tag-state.is-off { opacity: 0.55; }
+.dsc-tag-registry {
+  color: var(--dsw-alias-label-secondary);
+  border: 0.5px solid var(--dsw-alias-border-l2);
+}
 .dsc-filters { display: flex; flex-wrap: wrap; gap: 4px; margin-right: 4px; }
 .dsc-search { position: relative; display: flex; flex: none; align-items: center; }
 .dsc-search-input {
@@ -1336,10 +1388,17 @@ window.__ModuleLoader__.load({
                   const brokenLinks = references.filter((ref) => ref.exists === false && ref.archive !== true).length
                   const referencedBy = Array.isArray(skill.referencedBy) ? skill.referencedBy : []
                   const description = descriptionTextOf(skill)
+                  const registry = registryOf(skill)
                   return h('div', { key: skill.path, className: 'dsc-row', role: 'row' },
                     h('div', { className: 'dsc-skill' },
                       h('div', { className: 'dsc-skill-title' },
                         h('span', { className: 'dsc-skill-name' }, highlightText(skill.name, tokens)),
+                        registry
+                          ? h('span', {
+                            className: 'dsc-tag dsc-tag-registry',
+                            title: registryTitleOf(t, registry),
+                          }, registryLabelOf(registry))
+                          : null,
                         h('span', {
                           className: `dsc-tag dsc-tag-state is-${policyStateOf(skill)}`,
                         }, t(`state${policyStateOf(skill) === 'model' ? 'Model' : policyStateOf(skill) === 'user' ? 'User' : 'Off'}`)),

@@ -27,6 +27,7 @@
    - 组头整行可点击折叠，但组内的「打开文件夹」按钮不能触发折叠：`onClick` 里用 `target.closest('button')` 拦掉；
    - 折叠状态按 `group.key` 存在 `collapsedGroups` 里，只隐藏该组技能列表；
    - 行内路径用 `displaySkillPath()`（项目组相对仓库根，其余相对主目录并缩成 `~`，由 `shortenHome()` / `rootDisplayPath` 算），完整路径挂在 `title` 上。
+   - **登记来源**：`collectRegistry()` 按扫描根目录把 skills CLI 的锁文件读成一张表（全局锁给 `agentsHome/skills`，项目锁给 `<project>/.agents/skills`），`registryEntryOf()` 按技能名、其次按目录名查表，命中就给技能加 `registry` 字段（`source` / `sourceType` / `sourceUrl` / `pluginName` / `commit` / `installedAt` / `scope`）。没登记过的技能没有这个字段，页面因此不显示来源徽标。目录不在任何锁的管辖范围内时不会跨目录误命中。
 5. **写**：`POST /invocation` 交给 `lib/skill-file.js` 的 `createSkillFile({ get, emit, logger })` → `updateInvocation(path, requested, { writableRoot })`。
    - `get`/`emit` 是必需参数，缺失时构造即抛 `TypeError`——不静默降级到 Node 回退写，也不静默跳过失效通知；`logger` 可选，只记录失效通知失败。
    - 路径落在 `.asar` 内时 handler 直接 403 `read_only_source`（按路径判断，不按 source）。

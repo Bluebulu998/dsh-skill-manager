@@ -26,7 +26,13 @@ import { classifyRoot, isArchivePath, providerRankOf } from './lib/classificatio
 import { parseSkill } from './lib/frontmatter.js'
 import { createInventoryIndex } from './lib/inventory-index.js'
 import { createSkillFile } from './lib/skill-file.js'
-import { collectScopes, createCliRunner, createSkillUpdates } from './lib/skill-updates.js'
+import {
+  collectRegistry,
+  collectScopes,
+  createCliRunner,
+  createSkillUpdates,
+  registryEntryOf,
+} from './lib/skill-updates.js'
 
 /** Stable plugin name used by Cordis diagnostics. */
 export const name = 'skill-manager'
@@ -471,6 +477,40 @@ function scanRoot(root, warnings) {
 }
 
 /**
+ * The lock entry a skill was installed from, as the page shows it.
+ *
+ * Only skills the `skills` CLI registered have one: the lock file that owns
+ * their directory names the repository, the plugin and the commit. A skill
+ * copied by hand has no entry, so it gets no field at all.
+ *
+ * @param registry - the map returned by `collectRegistry()`.
+ * @param skill - the skill's identity and directory.
+ */
+function registryFieldOf(registry, skill) {
+  const hit = registryEntryOf(registry, skill)
+  if (!hit) return {}
+  const entry = hit.entry
+  const source = typeof entry.source === 'string' && entry.source.length > 0 ? entry.source : undefined
+  const sourceType = typeof entry.sourceType === 'string' && entry.sourceType.length > 0 ? entry.sourceType : undefined
+  const sourceUrl = typeof entry.sourceUrl === 'string' && entry.sourceUrl.length > 0 ? entry.sourceUrl : undefined
+  const pluginName = typeof entry.pluginName === 'string' && entry.pluginName.length > 0 ? entry.pluginName : undefined
+  const commit = typeof entry.commit === 'string' && entry.commit.length > 0 ? entry.commit : undefined
+  const installedAt = typeof entry.installedAt === 'string' && entry.installedAt.length > 0 ? entry.installedAt : undefined
+  if (source === undefined && sourceUrl === undefined && pluginName === undefined) return {}
+  return {
+    registry: {
+      ...(source === undefined ? {} : { source }),
+      ...(sourceType === undefined ? {} : { sourceType }),
+      ...(sourceUrl === undefined ? {} : { sourceUrl }),
+      ...(pluginName === undefined ? {} : { pluginName }),
+      ...(commit === undefined ? {} : { commit }),
+      ...(installedAt === undefined ? {} : { installedAt }),
+      scope: hit.scope,
+    },
+  }
+}
+
+/**
  * Discover the skills on disk instead of asking `ctx.skills`. The registry is
  * layered: the profile root mounts only the registry, while every preset mounts
  * the local provider inside its own scope, so a host-level snapshot always sees
@@ -478,9 +518,23 @@ function scanRoot(root, warnings) {
  * page both the inventory and the file paths it needs to edit.
  */
 function discover(scope) {
-  const { roots, workspaces } = collectRoots(scope)
+  const { roots, workspaces, configs } = collectRoots(scope)
   const warnings = []
   const byPath = new Map()
+
+  // Skills the `skills` CLI installed carry a source: the lock file that
+  // owns their directory says which repository they came from. A skill copied
+  // by hand has no lock entry and therefore no source.
+  const projects = []
+  for (const root of roots) {
+    const path = root?.project?.path
+    if (typeof path === 'string' && path.length > 0 && !projects.includes(path)) projects.push(path)
+  }
+  const registry = collectRegistry({
+    roots,
+    agentsHomes: configs.map((config) => config.agentsHome),
+    projects,
+  })
 
   for (const root of roots) {
     if (!root.exists || !root.isDirectory) continue
@@ -517,6 +571,11 @@ function discover(scope) {
           .filter((title) => typeof title === 'string' && title.length > 0),
         ...(root.project ? { project: { path: root.project.path, titles: [...root.project.titles] } } : {}),
         rank: root.rank,
+        ...registryFieldOf(registry, {
+          name: skill.name,
+          path: skill.file,
+          rootPath: root.path,
+        }),
         __text: skill.text,
       })
     }

@@ -87,11 +87,31 @@ const real = (file) => realpathSync.native(file)
 // Pin every environment variable the host reads while resolving scan roots, and
 // put the real values back afterwards. DSH_BUNDLED_SKILL_DIR is dropped rather
 // than pointed at the fixture: `bundled` is covered by the archive root below.
-const MANAGED_ENV = ['DSH_HOME', 'DSH_AGENTS_HOME', 'DSH_BUNDLED_SKILL_DIR']
+const MANAGED_ENV = ['DSH_HOME', 'DSH_AGENTS_HOME', 'DSH_BUNDLED_SKILL_DIR', 'XDG_STATE_HOME']
 const previousEnv = new Map(MANAGED_ENV.map((name) => [name, process.env[name]]))
 process.env.DSH_HOME = userHome
 process.env.DSH_AGENTS_HOME = agentsHome
 delete process.env.DSH_BUNDLED_SKILL_DIR
+
+// The skills CLI keeps its global lock under the state home, so the fixture
+// pins XDG_STATE_HOME and writes its own lock there: the test must not read
+// the real machine's lock file.
+const stateHome = join(root, 'state')
+mkdirSync(join(stateHome, 'skills'), { recursive: true })
+writeFileSync(join(stateHome, 'skills', '.skill-lock.json'), JSON.stringify({
+  version: 3,
+  skills: {
+    'agent-demo': {
+      source: 'mattpocock/skills',
+      sourceType: 'github',
+      sourceUrl: 'https://github.com/mattpocock/skills.git',
+      pluginName: 'mattpocock-skills',
+      commit: '9169c92c5e536f285f006f878095963b4afc675e',
+      installedAt: '2026-12-02T21:56:00.213Z',
+    },
+  },
+}), 'utf8')
+process.env.XDG_STATE_HOME = stateHome
 
 const routes = new Map()
 const events = []
@@ -240,6 +260,19 @@ if (!packagedSkill || packagedSkill.displaySource !== 'bundled' || packagedSkill
 }
 if (packagedSkill.group.key !== 'source:bundled') throw new Error('a packaged skill must join the bundled group')
 console.log('ok roots and skills arrive with host classification')
+
+// A skill the skills CLI installed carries the repository it came from; a
+// hand-copied one does not.
+const registeredSkill = inventory.skills.find((skill) => skill.path === real(agentsFile))
+if (!registeredSkill || !registeredSkill.registry) throw new Error('a registered skill must carry its source')
+if (registeredSkill.registry.source !== 'mattpocock/skills') throw new Error(`wrong registry source: ${JSON.stringify(registeredSkill.registry)}`)
+if (registeredSkill.registry.sourceUrl !== 'https://github.com/mattpocock/skills.git') throw new Error('the registry source url is missing')
+if (registeredSkill.registry.pluginName !== 'mattpocock-skills') throw new Error('the registry plugin name is missing')
+if (registeredSkill.registry.scope !== 'global') throw new Error('a global skill must be scoped to the global lock')
+if (inventory.skills.some((skill) => skill.name === 'flat-demo' && skill.registry !== undefined)) {
+  throw new Error('a hand-copied skill must not carry a registry source')
+}
+console.log('ok registered skills carry the repository they were installed from')
 console.log('ok inventory lists all roots, hidden entries, large files, and realpath identities')
 
 // The page lists what the last scan returned, but a skill may appear while the

@@ -387,7 +387,7 @@ window.__ModuleLoader__.load({
   scrollbar-gutter: stable;
 }
 .dsc-content {
-  max-width: 960px;
+  max-width: 1120px;
   margin: 0 auto;
   padding: 0 clamp(24px, 4vw, 48px) 48px;
 }
@@ -415,12 +415,20 @@ window.__ModuleLoader__.load({
 }
 .dsc-actions {
   display: flex;
-  flex: none;
+  flex: 1 1 100%;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: space-between;
   gap: 8px;
 }
+.dsc-actions-main,
+.dsc-actions-end {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.dsc-actions-end { margin-left: auto; }
 .dsc-btn {
   display: inline-flex;
   align-items: center;
@@ -494,7 +502,7 @@ window.__ModuleLoader__.load({
 }
 .dsc-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 116px 116px;
+  grid-template-columns: minmax(0, 1fr) 88px 88px;
   align-items: center;
   gap: 12px;
   padding: 12px 16px;
@@ -504,7 +512,6 @@ window.__ModuleLoader__.load({
 .dsc-row-head {
   padding-top: 9px;
   padding-bottom: 9px;
-  background: var(--dsw-alias-bg-module-platform);
   color: var(--dsw-alias-label-tertiary);
   font-size: 11px;
   line-height: 18px;
@@ -528,7 +535,6 @@ window.__ModuleLoader__.load({
   flex: none;
   padding: 0 6px;
   border-radius: 999px;
-  background: var(--dsw-alias-bg-module-platform);
   color: var(--dsw-alias-label-tertiary);
   font-size: 11px;
   line-height: 16px;
@@ -538,20 +544,57 @@ window.__ModuleLoader__.load({
   color: var(--dsw-alias-state-error-primary);
   border: 0.5px solid currentColor;
 }
+.dsc-tag-state {
+  background: var(--dsw-alias-bg-module-platform);
+  color: var(--dsw-alias-label-secondary);
+}
 .dsc-tag-state.is-off { opacity: 0.55; }
 .dsc-tag-registry {
-  color: var(--dsw-alias-label-secondary);
-  border: 0.5px solid var(--dsw-alias-border-l2);
+  padding: 0;
+  color: var(--dsw-alias-label-tertiary);
 }
-.dsc-filters { display: flex; flex-wrap: wrap; gap: 4px; margin-right: 4px; }
+.dsc-filters {
+  display: inline-flex;
+  flex: none;
+  flex-wrap: nowrap;
+  gap: 2px;
+  margin-right: 4px;
+  padding: 2px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: 16px;
+  background: var(--dsw-alias-bg-module-platform);
+}
+.dsc-seg-btn {
+  height: 26px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 13px;
+  background: transparent;
+  color: var(--dsw-alias-label-tertiary);
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.dsc-seg-btn:hover:not(.is-active) { color: var(--dsw-alias-label-secondary); }
+.dsc-seg-btn.is-active {
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary);
+}
+.dsc-seg-btn:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary);
+  outline-offset: 1px;
+}
 .dsc-search { position: relative; display: flex; flex: none; align-items: center; }
 .dsc-search-input {
   box-sizing: border-box;
   width: 200px;
-  height: 28px;
-  padding: 0 28px 0 10px;
+  height: 32px;
+  padding: 0 30px 0 12px;
   border: 0.5px solid var(--dsw-alias-border-l3);
-  border-radius: 14px;
+  border-radius: 16px;
   background: var(--dsw-alias-bg-layer-1);
   color: inherit;
   font: inherit;
@@ -568,12 +611,12 @@ window.__ModuleLoader__.load({
 }
 .dsc-search-clear {
   position: absolute;
-  right: 5px;
+  right: 6px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 18px;
-  height: 18px;
+  width: 20px;
+  height: 20px;
   padding: 0;
   border: 0;
   border-radius: 50%;
@@ -600,10 +643,6 @@ window.__ModuleLoader__.load({
   color: inherit;
 }
 .dsc-empty .dsc-btn { margin-top: 12px; }
-.dsc-btn.is-active {
-  background: var(--dsw-alias-bg-module-platform);
-  color: var(--dsw-alias-label-primary);
-}
 .dsc-skill-name {
   font-weight: 500;
   font-size: 13px;
@@ -628,18 +667,24 @@ window.__ModuleLoader__.load({
   font-family: var(--dsw-font-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
   font-size: 11px;
   line-height: 16px;
+  opacity: 0.6;
+  transition: opacity 120ms ease;
+}
+.dsc-row:hover .dsc-skill-path,
+.dsc-row:focus-within .dsc-skill-path { opacity: 1; }
+@media (hover: none) {
+  .dsc-skill-path { opacity: 1; }
 }
 .dsc-toggle { display: flex; align-items: center; justify-content: center; }
 .dsc-toggle label {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  min-height: 28px;
-  padding: 0 4px;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
   border-radius: var(--dsw-radius-sm);
   cursor: pointer;
-  font-size: 12px;
-  color: var(--dsw-alias-label-secondary);
 }
 .dsc-toggle label:has(input:disabled) { cursor: default; opacity: 0.6; }
 .dsc-toggle input {
@@ -710,7 +755,7 @@ window.__ModuleLoader__.load({
   line-height: 17px;
 }
 .dsc-group-path {
-  max-width: min(50%, 420px);
+  max-width: 40ch;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -750,8 +795,7 @@ window.__ModuleLoader__.load({
 }
 @media (max-width: 640px) {
   .dsc-content { padding-inline: 16px; }
-  .dsc-row { grid-template-columns: minmax(0, 1fr) 84px 84px; }
-  .dsc-toggle label span { display: none; }
+  .dsc-row { grid-template-columns: minmax(0, 1fr) 72px 72px; }
   .dsc-actions { width: 100%; }
   .dsc-search { flex: 1 1 100%; }
   .dsc-search-input { width: 100%; }
@@ -846,7 +890,9 @@ window.__ModuleLoader__.load({
 
     function Toggle(props) {
       const { checked, disabled, label, onChange, name } = props
-      return h('label', { className: 'dsc-toggle-label' },
+      // The column header already names this switch, so the row only repeats it
+      // for screen readers and on hover instead of printing it under every box.
+      return h('label', { className: 'dsc-toggle-label', title: `${label} ${name}` },
         h('input', {
           type: 'checkbox',
           checked,
@@ -854,7 +900,6 @@ window.__ModuleLoader__.load({
           'aria-label': `${label} ${name}`,
           onChange: (event) => onChange(event.target.checked),
         }),
-        h('span', null, label),
       )
     }
 
@@ -1167,57 +1212,61 @@ window.__ModuleLoader__.load({
                 h('p', { className: 'dsc-subtitle' }, t('subtitle')),
               ),
               h('div', { className: 'dsc-actions' },
-                h('div', { className: 'dsc-search' },
-                  h('input', {
-                    type: 'search',
-                    className: 'dsc-search-input',
-                    ref: searchInputRef,
-                    placeholder: t('searchPlaceholder'),
-                    'aria-label': t('searchPlaceholder'),
-                    value: query,
-                    onChange: (event) => changeQuery(event.target.value),
-                    onKeyDown: (event) => {
-                      // Escape during IME composition belongs to the candidate
-                      // window, not to the search box.
-                      if (event.isComposing === true || event.keyCode === 229) return
-                      if (event.key !== 'Escape' || query.length === 0) return
-                      if (typeof event.preventDefault === 'function') event.preventDefault()
-                      if (typeof event.stopPropagation === 'function') event.stopPropagation()
-                      clearQuery()
-                    },
-                  }),
-                  query.length > 0
-                    ? h('button', {
-                      type: 'button',
-                      className: 'dsc-search-clear',
-                      'aria-label': t('clearSearch'),
-                      title: t('clearSearch'),
-                      onClick: clearQuery,
-                    }, '×')
-                    : null,
+                h('div', { className: 'dsc-actions-main' },
+                  h('div', { className: 'dsc-search' },
+                    h('input', {
+                      type: 'search',
+                      className: 'dsc-search-input',
+                      ref: searchInputRef,
+                      placeholder: t('searchPlaceholder'),
+                      'aria-label': t('searchPlaceholder'),
+                      value: query,
+                      onChange: (event) => changeQuery(event.target.value),
+                      onKeyDown: (event) => {
+                        // Escape during IME composition belongs to the candidate
+                        // window, not to the search box.
+                        if (event.isComposing === true || event.keyCode === 229) return
+                        if (event.key !== 'Escape' || query.length === 0) return
+                        if (typeof event.preventDefault === 'function') event.preventDefault()
+                        if (typeof event.stopPropagation === 'function') event.stopPropagation()
+                        clearQuery()
+                      },
+                    }),
+                    query.length > 0
+                      ? h('button', {
+                        type: 'button',
+                        className: 'dsc-search-clear',
+                        'aria-label': t('clearSearch'),
+                        title: t('clearSearch'),
+                        onClick: clearQuery,
+                      }, '×')
+                      : null,
+                  ),
+                  h('div', { className: 'dsc-filters', role: 'group' },
+                    [['all', 'visibilityAll'], ['model', 'visibilityModel'], ['user', 'visibilityUser'], ['off', 'visibilityOff']]
+                      .map(([value, key]) => h('button', {
+                        key: value,
+                        type: 'button',
+                        className: `dsc-seg-btn${visibility === value ? ' is-active' : ''}`,
+                        'aria-pressed': visibility === value,
+                        onClick: () => setVisibility(value),
+                      }, t(key))),
+                  ),
                 ),
-                h('div', { className: 'dsc-filters', role: 'group' },
-                  [['all', 'visibilityAll'], ['model', 'visibilityModel'], ['user', 'visibilityUser'], ['off', 'visibilityOff']]
-                    .map(([value, key]) => h('button', {
-                      key: value,
-                      type: 'button',
-                      className: `dsc-btn dsc-btn-quiet${visibility === value ? ' is-active' : ''}`,
-                      'aria-pressed': visibility === value,
-                      onClick: () => setVisibility(value),
-                    }, t(key))),
+                h('div', { className: 'dsc-actions-end' },
+                  h('button', {
+                    type: 'button',
+                    className: 'dsc-btn',
+                    disabled: refreshing,
+                    onClick: () => { void load(true) },
+                  }, refreshing ? t('refreshing') : t('refresh')),
+                  h('button', {
+                    type: 'button',
+                    className: 'dsc-btn',
+                    disabled: updateStatus === 'checking' || updateStatus === 'applying' || refreshing,
+                    onClick: () => { void checkUpdates() },
+                  }, updateStatus === 'checking' ? t('checkingUpdates') : t('checkUpdates')),
                 ),
-                h('button', {
-                  type: 'button',
-                  className: 'dsc-btn',
-                  disabled: refreshing,
-                  onClick: () => { void load(true) },
-                }, refreshing ? t('refreshing') : t('refresh')),
-                h('button', {
-                  type: 'button',
-                  className: 'dsc-btn',
-                  disabled: updateStatus === 'checking' || updateStatus === 'applying' || refreshing,
-                  onClick: () => { void checkUpdates() },
-                }, updateStatus === 'checking' ? t('checkingUpdates') : t('checkUpdates')),
               ),
             ),
 

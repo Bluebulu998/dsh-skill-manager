@@ -9,6 +9,8 @@ window.__ModuleLoader__.load({
     const INVENTORY_PATH = '/api/dsh-skill-manager/inventory'
     const INVOCATION_PATH = '/api/dsh-skill-manager/invocation'
     const REVEAL_PATH = '/api/dsh-skill-manager/reveal'
+    const UPDATES_CHECK_PATH = '/api/dsh-skill-manager/updates/check'
+    const UPDATES_APPLY_PATH = '/api/dsh-skill-manager/updates/apply'
 
     // The page no longer owns display policy: the host sends `displaySource`,
     // `displayRank`, `readOnly` and `group` for every skill, and this file only
@@ -139,6 +141,21 @@ window.__ModuleLoader__.load({
       subtitle: '按来源查看当前会被扫描到的技能。勾选会直接改写对应 SKILL.md 的 frontmatter，保存后立即生效；只列出有磁盘 SKILL.md 的本地技能。',
       refresh: '重新扫描',
       refreshing: '扫描中…',
+      checkUpdates: '检查更新',
+      checkingUpdates: '检查中…',
+      updatesFailed: '检查更新失败',
+      updatesNone: '已登记的技能都是最新版本。',
+      updatesFound: '个技能有更新',
+      updatesScopeGlobal: '全局',
+      updatesApply: '更新全部',
+      updatesApplying: '更新中…',
+      updatesApplyHint: '更新会用上游版本整目录重装。更新前会备份技能目录，更新后把本页写入的两个调用开关改回原状态。',
+      updatesUpdated: '已更新',
+      updatesRestored: '已恢复调用开关',
+      updatesRestoreFailed: '调用开关恢复失败',
+      updatesBackup: '备份位置',
+      updatesDone: '更新完成，列表已重新扫描。',
+      updatesNoLock: '没有找到 skills CLI 的锁文件：只有用 npx skills 安装的技能才能检查更新。',
       rootArchive: '位于安装包内，无法在文件管理器中打开',
       openFolder: '打开文件夹',
       opening: '打开中…',
@@ -204,6 +221,10 @@ window.__ModuleLoader__.load({
       'error.missing_root': '该目录不存在。',
       'error.unsupported_root': '该目录在安装包内，无法用文件管理器打开。',
       'error.reveal_failed': '无法打开文件夹。',
+      'error.cli_unavailable': '无法启动 skills CLI（需要 Node 22.20 以上和 npx）。',
+      'error.cli_timeout': 'skills CLI 超时未返回。',
+      'error.invalid_request': '请求参数不合法。',
+      'error.invalid_body': '请求参数不合法。',
     }
 
     const EN = {
@@ -212,6 +233,21 @@ window.__ModuleLoader__.load({
       subtitle: 'Browse the skills the local scan currently exposes, grouped by source. Ticking a box rewrites that skill’s SKILL.md frontmatter and takes effect immediately; only local skills with an on-disk SKILL.md are listed.',
       refresh: 'Rescan',
       refreshing: 'Scanning…',
+      checkUpdates: 'Check updates',
+      checkingUpdates: 'Checking…',
+      updatesFailed: 'Update check failed',
+      updatesNone: 'Every tracked skill is up to date.',
+      updatesFound: 'skills have updates',
+      updatesScopeGlobal: 'Global',
+      updatesApply: 'Update all',
+      updatesApplying: 'Updating…',
+      updatesApplyHint: 'An update reinstalls the whole folder from upstream. The skill directory is backed up first, and the two invocation switches this page writes are restored afterwards.',
+      updatesUpdated: 'Updated',
+      updatesRestored: 'Invocation switches restored',
+      updatesRestoreFailed: 'Could not restore the invocation switches',
+      updatesBackup: 'Backup',
+      updatesDone: 'Update finished and the list was rescanned.',
+      updatesNoLock: 'No skills CLI lock file was found: only skills installed with npx skills can be checked.',
       rootArchive: 'Inside the install archive; cannot open in the file manager',
       openFolder: 'Open folder',
       opening: 'Opening…',
@@ -277,6 +313,10 @@ window.__ModuleLoader__.load({
       'error.missing_root': 'That directory does not exist.',
       'error.unsupported_root': 'That directory is inside the install archive and cannot be opened in the file manager.',
       'error.reveal_failed': 'Could not open the folder.',
+      'error.cli_unavailable': 'The skills CLI could not be started (it needs Node 22.20 or newer and npx).',
+      'error.cli_timeout': 'The skills CLI timed out.',
+      'error.invalid_request': 'The request was not valid.',
+      'error.invalid_body': 'The request was not valid.',
     }
 
     const CSS = `
@@ -574,6 +614,26 @@ window.__ModuleLoader__.load({
   background: var(--dsw-alias-bg-layer-1);
 }
 .dsc-empty strong { display: block; color: var(--dsw-alias-label-primary); font-weight: 500; margin-bottom: 4px; }
+.dsc-updates {
+  margin: 0 0 16px;
+  padding: 12px 14px;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-lg);
+  background: var(--dsw-alias-bg-layer-1);
+  font-size: 13px;
+}
+.dsc-updates strong { display: block; font-weight: 500; margin-bottom: 6px; }
+.dsc-updates-scope {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  margin-top: 4px;
+}
+.dsc-updates-scope .dsc-chip { margin-right: 0; }
+.dsc-updates .dsc-btn { margin-top: 10px; }
+.dsc-updates-result { margin-top: 10px; }
+.dsc-updates-result p { margin: 0 0 4px; }
 .dsc-loading {
   display: flex;
   align-items: center;
@@ -756,6 +816,11 @@ window.__ModuleLoader__.load({
       const [rowErrors, setRowErrors] = React.useState({})
       const [revealPending, setRevealPending] = React.useState({})
       const [revealErrors, setRevealErrors] = React.useState({})
+      // Update check state: the button only asks when the user clicks it, so
+      // opening the page never contacts a skill source.
+      const [updateStatus, setUpdateStatus] = React.useState('idle')
+      const [updateReport, setUpdateReport] = React.useState(null)
+      const [updateError, setUpdateError] = React.useState(null)
       const [visibility, setVisibility] = React.useState('all')
       const [query, setQuery] = React.useState('')
       const [collapsedGroups, setCollapsedGroups] = React.useState({})
@@ -869,6 +934,47 @@ window.__ModuleLoader__.load({
         }
       }, [t])
 
+      const checkUpdates = React.useCallback(async () => {
+        setUpdateStatus('checking')
+        setUpdateError(null)
+        try {
+          const report = await apiCall(UPDATES_CHECK_PATH, { method: 'POST', body: '{}' })
+          if (!alive.current) return
+          setUpdateReport(report)
+          setUpdateStatus('checked')
+        } catch (error) {
+          if (!alive.current) return
+          setUpdateError(error && error.code ? error.code : 'generic')
+          setUpdateStatus('idle')
+        }
+      }, [])
+
+      const applyUpdates = React.useCallback(async () => {
+        if (updateReport === null) return
+        const names = new Set()
+        for (const scope of updateReport.scopes ?? []) {
+          for (const name of scope.updates ?? []) names.add(name)
+        }
+        if (names.size === 0) return
+        setUpdateStatus('applying')
+        setUpdateError(null)
+        try {
+          const result = await apiCall(UPDATES_APPLY_PATH, {
+            method: 'POST',
+            body: JSON.stringify({ names: [...names].sort() }),
+          })
+          if (!alive.current) return
+          setUpdateReport((current) => current === null ? current : { ...current, applied: result })
+          setUpdateStatus('done')
+          // The CLI rewrote folders on disk; the list must come from a new scan.
+          await load(true)
+        } catch (error) {
+          if (!alive.current) return
+          setUpdateError(error && error.code ? error.code : 'generic')
+          setUpdateStatus('checked')
+        }
+      }, [updateReport, load])
+
       const tokens = React.useMemo(() => queryTokensOf(query), [query])
       const searching = tokens.length > 0
 
@@ -968,6 +1074,16 @@ window.__ModuleLoader__.load({
 
       const matchCount = groups.reduce((total, group) => total + group.skills.length, 0)
 
+      const updateScopes = React.useMemo(() => {
+        if (updateReport === null) return []
+        return (updateReport.scopes ?? []).filter((scope) => (scope.updates ?? []).length > 0 || scope.error !== undefined)
+      }, [updateReport])
+
+      const updateTotal = React.useMemo(() => {
+        if (updateReport === null) return 0
+        return (updateReport.scopes ?? []).reduce((total, scope) => total + (scope.updates ?? []).length, 0)
+      }, [updateReport])
+
       const warningText = data && Array.isArray(data.warnings) && data.warnings.length > 0
         ? t('warnRefresh')
         : null
@@ -1044,6 +1160,12 @@ window.__ModuleLoader__.load({
                   disabled: refreshing,
                   onClick: () => { void load(true) },
                 }, refreshing ? t('refreshing') : t('refresh')),
+                h('button', {
+                  type: 'button',
+                  className: 'dsc-btn',
+                  disabled: updateStatus === 'checking' || updateStatus === 'applying' || refreshing,
+                  onClick: () => { void checkUpdates() },
+                }, updateStatus === 'checking' ? t('checkingUpdates') : t('checkUpdates')),
               ),
             ),
 
@@ -1060,6 +1182,69 @@ window.__ModuleLoader__.load({
 
             warningText !== null
               ? h('p', { className: 'dsc-hint', role: 'status' }, warningText)
+              : null,
+
+            updateError !== null
+              ? h('div', { className: 'dsc-error', role: 'alert' },
+                h('span', null, `${t('updatesFailed')}: ${errorText(t, updateError)}`),
+              )
+              : null,
+
+            updateStatus === 'applying'
+              ? h('p', { className: 'dsc-hint', role: 'status' }, t('updatesApplying'))
+              : null,
+
+            updateReport !== null && updateStatus !== 'checking'
+              ? h('section', { className: 'dsc-updates', role: 'status' },
+                updateReport.noLock === true
+                  ? h('p', null, t('updatesNoLock'))
+                  : h('div', null,
+                    h('strong', null, updateTotal > 0
+                      ? `${updateTotal} ${t('updatesFound')}`
+                      : t('updatesNone')),
+                    updateScopes.map((scope) => h('div', {
+                      key: scope.id,
+                      className: 'dsc-updates-scope',
+                    },
+                      h('span', { className: 'dsc-chip' }, scope.kind === 'global' ? t('updatesScopeGlobal') : scope.label),
+                      scope.error !== undefined
+                        ? h('span', { className: 'dsc-group-error' }, errorText(t, scope.error))
+                        : h('span', null, scope.updates.join('、')),
+                    )),
+                    updateTotal > 0 && updateStatus !== 'done'
+                      ? h('div', null,
+                        h('p', { className: 'dsc-hint' }, t('updatesApplyHint')),
+                        h('button', {
+                          type: 'button',
+                          className: 'dsc-btn',
+                          disabled: updateStatus === 'applying',
+                          onClick: () => { void applyUpdates() },
+                        }, updateStatus === 'applying' ? t('updatesApplying') : `${t('updatesApply')}（${updateTotal}）`),
+                      )
+                      : null,
+                    updateReport.applied
+                      ? h('div', { className: 'dsc-updates-result' },
+                        h('p', null, t('updatesDone')),
+                        (updateReport.applied.results ?? []).map((result) => h('div', {
+                          key: result.id,
+                          className: 'dsc-updates-scope',
+                        },
+                          h('span', { className: 'dsc-chip' }, result.kind === 'global' ? t('updatesScopeGlobal') : result.label),
+                          h('span', null, `${t('updatesUpdated')}: ${result.updated.join('、') || '—'}`),
+                          result.restored.length > 0
+                            ? h('span', null, `${t('updatesRestored')}: ${result.restored.join('、')}`)
+                            : null,
+                          result.restoreFailures.length > 0
+                            ? h('span', { className: 'dsc-group-error' },
+                              `${t('updatesRestoreFailed')}: ${result.restoreFailures.map((entry) => `${entry.name} (${entry.code})`).join('、')}`)
+                            : null,
+                          h('code', { className: 'dsc-skill-path', title: result.backupRoot },
+                            `${t('updatesBackup')}: ${result.backupRoot}`),
+                        )),
+                      )
+                      : null,
+                  ),
+              )
               : null,
 
             searching && groups.length > 0

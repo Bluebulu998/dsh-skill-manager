@@ -26,6 +26,7 @@ import { classifyRoot, isArchivePath, providerRankOf } from './lib/classificatio
 import { parseSkill } from './lib/frontmatter.js'
 import { createInventoryIndex } from './lib/inventory-index.js'
 import { createSkillFile } from './lib/skill-file.js'
+import { collectScopes, createCliRunner, createSkillUpdates } from './lib/skill-updates.js'
 
 /** Stable plugin name used by Cordis diagnostics. */
 export const name = 'skill-manager'
@@ -36,6 +37,8 @@ export const inject = []
 const INVENTORY_PATH = '/api/dsh-skill-manager/inventory'
 const INVOCATION_PATH = '/api/dsh-skill-manager/invocation'
 const REVEAL_PATH = '/api/dsh-skill-manager/reveal'
+const UPDATES_CHECK_PATH = '/api/dsh-skill-manager/updates/check'
+const UPDATES_APPLY_PATH = '/api/dsh-skill-manager/updates/apply'
 
 const MAX_BODY_BYTES = 64 * 1024
 const REVEAL_SPAWN_TIMEOUT_MS = 1500
@@ -745,6 +748,75 @@ async function handleReveal(scope, index, request) {
 }
 
 /* -------------------------------------------------------------------------- */
+/* Update checks                                                               */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * The scopes an update may touch, derived from the same snapshot the page
+ * renders: the user-level lock plus every registered project root.
+ */
+function updateContext(scope, index) {
+  const snapshot = index.read()
+  const projects = []
+  for (const root of snapshot.roots ?? []) {
+    const path = root?.project?.path
+    if (typeof path === 'string' && path.length > 0 && !projects.includes(path)) projects.push(path)
+  }
+  const config = providerConfigs(scope)[0] ?? {}
+  return {
+    projects,
+    agentsHome: config.agentsHome,
+    backupRoot: join(config.dshHome ?? join(homedir(), '.dsh'), 'skill-manager-backups'),
+  }
+}
+
+function updatesService(scope, context) {
+  return createSkillUpdates({
+    runCli: createCliRunner(),
+    editor: createSkillFile({
+      get: typeof scope.get === 'function' ? scope.get.bind(scope) : undefined,
+      emit: typeof scope.emit === 'function' ? scope.emit.bind(scope) : undefined,
+      logger: scope.logger,
+    }),
+    backupRoot: context.backupRoot,
+  })
+}
+
+async function handleUpdatesCheck(scope, index) {
+  const context = updateContext(scope, index)
+  const scopes = collectScopes({ projects: context.projects, agentsHome: context.agentsHome })
+  if (scopes.length === 0) {
+    return jsonResponse(200, { ok: true, cli: { available: undefined }, scopes: [], total: 0, noLock: true })
+  }
+  const report = await updatesService(scope, context).check(scopes)
+  if (!report.ok) {
+    return failure(report.code === 'cli_unavailable' ? 503 : 500, report.code, 'The skills CLI could not be started.')
+  }
+  return jsonResponse(200, report)
+}
+
+async function handleUpdatesApply(scope, index, request) {
+  const body = await readBody(request)
+  if (body.error) return body.error
+  const names = body.value.names
+  if (!Array.isArray(names) || names.length === 0) {
+    return failure(400, 'invalid_body', 'An array of skill names is required.')
+  }
+  const context = updateContext(scope, index)
+  const scopes = collectScopes({ projects: context.projects, agentsHome: context.agentsHome })
+  const result = await updatesService(scope, context).apply(scopes, { names })
+  // The CLI rewrote skill folders on disk; the page's snapshot is stale.
+  index.invalidate()
+  if (!result.ok) {
+    const status = result.code === 'invalid_request' ? 400
+      : result.code === 'cli_unavailable' ? 503
+      : 500
+    return failure(status, result.code, result.message)
+  }
+  return jsonResponse(200, result)
+}
+
+/* -------------------------------------------------------------------------- */
 /* Plugin entry                                                                */
 /* -------------------------------------------------------------------------- */
 
@@ -805,5 +877,19 @@ export function apply(ctx) {
       requestBody: 'buffered',
       fetch: route(async (request) => await handleReveal(scope, index, request)),
     }), 'skill-manager: reveal route')
+
+    scope.effect(() => register({
+      path: UPDATES_CHECK_PATH,
+      methods: ['POST'],
+      requestBody: 'buffered',
+      fetch: route(async () => await handleUpdatesCheck(scope, index)),
+    }), 'skill-manager: updates check route')
+
+    scope.effect(() => register({
+      path: UPDATES_APPLY_PATH,
+      methods: ['POST'],
+      requestBody: 'buffered',
+      fetch: route(async (request) => await handleUpdatesApply(scope, index, request)),
+    }), 'skill-manager: updates apply route')
   })
 }

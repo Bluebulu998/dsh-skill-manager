@@ -49,3 +49,13 @@
 - 快照未命中时重建一次，所以页面打开期间新建的技能仍可切换；真正的未知路径不会无限重扫。
 - `POST /invocation` / `POST /reveal` 不再调用 `discover()`。写入成功后也不需要重建：条目的路径和 `rootPath` 没变，文件内容由 `lib/skill-file.js` 重新读取并用版本守卫校验。
 - `apply()` 订阅 `fs/observed`：其它 surface 的变更调用 `invalidate()`，下一次查询重建。本插件 writer 发出的 `{ name: 'edit' }` 事件会跳过，否则每次开关后的下一次点击都会重扫。
+
+## 8. 检查更新（skills CLI）
+
+`POST /updates/check` 与 `POST /updates/apply` 由 `lib/skill-updates.js` 承担：
+
+- **范围** `collectScopes()`：全局锁 `~/.agents/.skill-lock.json`（`XDG_STATE_HOME` 存在时改用 `$XDG_STATE_HOME/skills/.skill-lock.json`）加每个已注册项目根的 `skills-lock.json`；项目根取自 inventory 快照里 `roots[].project.path`。没有锁文件的范围不产生 scope，页面收到 `noLock: true`。
+- **探测** `probeCli()` 跑一次 `npx -y skills@latest --version` 并缓存；拿不到就整体返回 `cli_unavailable`（503）。
+- **检查** 每个 scope 跑 `npx -y skills@latest check -g|-p`，`cwd` 是项目根；`parseCheckOutput()` 去掉 ANSI 与 `npm notice` 行，取 `↑ <name> has an update`，再用该 scope 锁文件的键过滤（不在锁里的名字丢弃），并顺带解析 `N new skills available from <source>` 作为提示（页面不安装新技能）。`check` 有更新时退出码非 0，不当作失败。
+- **更新** `apply(scopes, { names })`：`names` 必须是非空数组且每个都过 `SAFE_TOKEN`；对每个 scope 取 `names ∩ 锁文件键`，逐个 `cpSync` 备份技能目录到 `<dshHome>/skill-manager-backups/<时间戳>/<scope>/<name>`，用 `parseSkill()` 记录两个调用开关，然后跑 `npx -y skills@latest update -g|-p -y <names...>`，最后对新文件重新解析：状态与记录不同才调 `createSkillFile().updateInvocation()` 写回（`writableRoot` 是该 scope 的 skills 目录）。备份失败或文件不存在会进 `skipped`，写回失败进 `restoreFailures`。CLI 跑完后 handler 无条件 `index.invalidate()`。
+- **执行方式** 不用管道（沙箱拒绝管道句柄）：`createCliRunner()` 用 `openSync` 打开临时日志当 `stdio`，子进程 `shell: true`（Windows 的 `npx` 是 `.cmd`），结束后读文件再删；超时分别是 check 120s、update 300s、version 60s。

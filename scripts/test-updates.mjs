@@ -2,10 +2,12 @@
  * Update checks and updates (`lib/skill-updates.js`).
  *
  * Covers: parsing `skills check` output, scope collection from lock files,
- * the CLI runner's argument guard, and the backup → update → restore cycle of
- * the two invocation keys. The CLI itself is never started here: every test
- * injects a fake runner, so the suite stays offline and never touches a real
- * skill directory.
+ * the CLI runner's argument guard, the backup → update → restore cycle of the
+ * two invocation keys, and both upstream transports (git first, the REST API
+ * as the fallback) plus the rule that decides which one answers. Nothing is
+ * started here: every test injects a fake CLI runner, a fake git or a fake
+ * HTTP client, so the suite stays offline and never touches a real skill
+ * directory.
  */
 
 import assert from 'node:assert/strict'
@@ -13,7 +15,10 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createSkillFile } from '../lib/skill-file.js'
+import { createGitRunner } from '../lib/git.js'
 import { createUpstreamProbe } from '../lib/upstream.js'
+import { createApiProbe } from '../lib/upstream-api.js'
+import { createGitProbe } from '../lib/upstream-git.js'
 import {
   collectRegistry,
   collectScopes,
@@ -365,7 +370,7 @@ assert.deepEqual(failingReport.scopes[0].unverified, ['architect'],
 console.log('ok a skill that could not be checked stays on the list and is marked')
 
 /* -------------------------------------------------------------------------- */
-/* upstream lookup                                                             */
+/* upstream lookup: the REST fallback                                          */
 /* -------------------------------------------------------------------------- */
 
 /**
@@ -408,7 +413,7 @@ const probeEntry = {
 }
 
 const stillThere = fakeGithub({ head: commitSha })
-const stillProbe = createUpstreamProbe({ env: {}, fetchImpl: stillThere.fetchImpl })
+const stillProbe = createApiProbe({ env: {}, fetchImpl: stillThere.fetchImpl })
 const stillResult = await stillProbe({ name: 'architect', entry: probeEntry })
 assert.equal(stillResult.status, 'unchanged', 'a repository that still points at the installed commit did not change')
 assert.equal(stillThere.calls.filter((call) => call.url.includes('/git/trees/')).length, 0,
@@ -421,7 +426,7 @@ const movedUpstream = fakeGithub({
     [commitSha]: { sha: 'tree-1', folders: [{ path: 'skills/architect', sha: 'folder-1' }] },
   },
 })
-const movedProbe = createUpstreamProbe({ env: {}, fetchImpl: movedUpstream.fetchImpl })
+const movedProbe = createApiProbe({ env: {}, fetchImpl: movedUpstream.fetchImpl })
 const movedResult = await movedProbe({ name: 'architect', entry: probeEntry })
 assert.equal(movedResult.status, 'changed', 'a different folder tree upstream means the skill moved')
 
@@ -432,12 +437,12 @@ const folderSame = fakeGithub({
     [commitSha]: { sha: 'tree-1', folders: [{ path: 'skills/architect', sha: 'folder-1' }] },
   },
 })
-const folderSameProbe = createUpstreamProbe({ env: {}, fetchImpl: folderSame.fetchImpl })
+const folderSameProbe = createApiProbe({ env: {}, fetchImpl: folderSame.fetchImpl })
 const folderSameResult = await folderSameProbe({ name: 'architect', entry: probeEntry })
 assert.equal(folderSameResult.status, 'unchanged',
   'a repository that moved without touching the skill folder did not change the skill')
 
-const limitedProbe = createUpstreamProbe({
+const limitedProbe = createApiProbe({
   env: {},
   fetchImpl: async () => ({ ok: false, status: 403, json: async () => ({}) }),
 })
@@ -445,12 +450,252 @@ const limitedResult = await limitedProbe({ name: 'architect', entry: probeEntry 
 assert.equal(limitedResult.status, 'unknown', 'a repository that cannot be read leaves the skill undecided')
 assert.equal(limitedResult.reason, 'rate_limited', 'the API refusing the request for too many calls is told apart')
 
-const tokenProbe = createUpstreamProbe({ env: { GITHUB_TOKEN: 'secret-token' }, fetchImpl: stillThere.fetchImpl })
+const tokenProbe = createApiProbe({ env: { GITHUB_TOKEN: 'secret-token' }, fetchImpl: stillThere.fetchImpl })
 await tokenProbe({ name: 'architect', entry: probeEntry })
 const authorized = stillThere.calls.find((call) => call.options?.headers?.Authorization !== undefined)
 assert.ok(authorized, 'a configured token is sent to the API')
 assert.equal(authorized.options.headers.Authorization, 'Bearer secret-token')
-console.log('ok the upstream lookup compares the skill folder at the installed commit and at the ref')
+console.log('ok the REST lookup compares the skill folder at the installed commit and at the ref')
+
+/* -------------------------------------------------------------------------- */
+/* upstream lookup: git                                                        */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * A stand-in for git.
+ *
+ * `ls-remote` reports the commit a ref points at, `fetch` records the commits
+ * it was asked for, and `rev-parse <commit>:<folder>` answers with the tree
+ * SHA the `trees` table holds for that folder (an empty folder is the root
+ * tree). Nothing touches the disk or the network, so the suite stays offline.
+ */
+function fakeGit({ head = installedSha, trees = {}, failure } = {}) {
+  const calls = []
+  const runGit = async (args, options = {}) => {
+    calls.push({ args, options })
+    if (failure === 'missing') {
+      return { ok: false, code: null, stdout: '', stderr: '', spawnError: true, missing: true, message: 'spawn git ENOENT' }
+    }
+    if (args[0] === 'ls-remote') {
+      if (failure === 'unreachable') return { ok: false, code: 128, stdout: '', stderr: 'fatal: unable to access' }
+      const ref = args[2]
+      const name = ref === 'HEAD' ? 'HEAD' : `refs/heads/${ref}`
+      return { ok: true, code: 0, stdout: `${head}\t${name}\n`, stderr: '' }
+    }
+    if (args[0] === 'init' || args[0] === 'remote') return { ok: true, code: 0, stdout: '', stderr: '' }
+    const command = args.slice(2)
+    if (command[0] === 'fetch') {
+      if (failure === 'fetch') return { ok: false, code: 128, stdout: '', stderr: 'fatal: could not fetch' }
+      return { ok: true, code: 0, stdout: '', stderr: '' }
+    }
+    if (command[0] === 'rev-parse') {
+      const expression = command[command.length - 1]
+      const match = /^([0-9a-f]{40})(?:\^\{tree\}|:(.*))$/.exec(expression)
+      const tree = trees[match?.[1]]?.[match?.[2] ?? '']
+      if (tree === undefined) return { ok: false, code: 128, stdout: '', stderr: 'fatal: path does not exist' }
+      return { ok: true, code: 0, stdout: `${tree}\n`, stderr: '' }
+    }
+    throw new Error(`unexpected git command: ${args.join(' ')}`)
+  }
+  return {
+    calls,
+    runGit,
+    count: (predicate) => calls.filter(predicate).length,
+  }
+}
+
+const gitTemp = join(root, 'git-temp')
+const installedSha = '1'.repeat(40)
+const movedSha = '2'.repeat(40)
+// Tree SHAs, in the shape `rev-parse` answers with: the transport refuses
+// anything that is not an object id, so the fake has to speak the real format.
+const treeA = 'a'.repeat(40)
+const treeB = 'b'.repeat(40)
+const treeC = 'c'.repeat(40)
+const treeD = 'd'.repeat(40)
+
+function gitEntry(overrides = {}) {
+  return {
+    sourceType: 'github',
+    source: 'owner/repo',
+    sourceUrl: 'https://github.com/owner/repo.git',
+    skillPath: 'skills/architect/SKILL.md',
+    commit: installedSha,
+    ...overrides,
+  }
+}
+
+const stillGit = fakeGit({ head: installedSha })
+const gitProbe = createGitProbe({ runGit: stillGit.runGit, tempDir: gitTemp })
+const gitSame = await gitProbe({ entry: gitEntry() })
+assert.equal(gitSame.status, 'unchanged', 'a source that still points at the installed commit did not change')
+assert.equal(gitSame.reason, 'same_commit')
+assert.equal(stillGit.count((call) => call.args[0] === 'ls-remote'), 1, 'one ls-remote answers the cheap question')
+assert.equal(stillGit.count((call) => call.args.includes('fetch')), 0, 'a source that did not move is never cloned')
+assert.equal(stillGit.calls[0].args[1], 'https://github.com/owner/repo.git', 'the lock sourceUrl is the clone URL')
+console.log('ok a source at the installed commit costs one ls-remote and no clone')
+
+const movedGit = fakeGit({
+  head: movedSha,
+  trees: {
+    [installedSha]: { 'skills/architect': treeA },
+    [movedSha]: { 'skills/architect': treeB },
+  },
+})
+const movedGitProbe = createGitProbe({ runGit: movedGit.runGit, tempDir: gitTemp })
+const movedGitResult = await movedGitProbe({ entry: gitEntry() })
+assert.equal(movedGitResult.status, 'changed', 'a different folder tree upstream means the skill moved')
+assert.equal(movedGitResult.reason, 'folder_moved')
+assert.equal(movedGit.count((call) => call.args.includes('fetch')), 1, 'both commits arrive in one fetch')
+assert.equal(movedGit.count((call) => call.args.includes('rev-parse')), 2, 'the two folder trees are compared')
+
+const sameFolderGit = fakeGit({
+  head: movedSha,
+  trees: {
+    [installedSha]: { 'skills/architect': treeA },
+    [movedSha]: { 'skills/architect': treeA },
+  },
+})
+const sameFolderResult = await createGitProbe({ runGit: sameFolderGit.runGit, tempDir: gitTemp })({ entry: gitEntry() })
+assert.equal(sameFolderResult.status, 'unchanged',
+  'a source that moved without touching the skill folder did not change the skill')
+console.log('ok git compares the folder tree at the installed commit and at the ref')
+
+// A second skill from the same source reuses the head and the working copy:
+// the whole point of asking git instead of the metered API.
+const sharedGit = fakeGit({
+  head: movedSha,
+  trees: {
+    [installedSha]: { 'skills/architect': treeA, 'skills/author': treeC },
+    [movedSha]: { 'skills/architect': treeB, 'skills/author': treeC },
+  },
+})
+const sharedProbe = createGitProbe({ runGit: sharedGit.runGit, tempDir: gitTemp })
+await sharedProbe({ entry: gitEntry() })
+await sharedProbe({ entry: gitEntry({ skillPath: 'skills/author/SKILL.md' }) })
+assert.equal(sharedGit.count((call) => call.args[0] === 'ls-remote'), 1, 'the commit of a source is asked for once')
+assert.equal(sharedGit.count((call) => call.args.includes('fetch')), 1, 'the commits of a source are fetched once')
+console.log('ok a second skill from the same source reuses the head and the working copy')
+
+const rootFolderGit = fakeGit({
+  head: movedSha,
+  trees: {
+    [installedSha]: { '': treeC },
+    [movedSha]: { '': treeD },
+  },
+})
+const rootFolderResult = await createGitProbe({ runGit: rootFolderGit.runGit, tempDir: gitTemp })({
+  entry: gitEntry({ skillPath: 'SKILL.md' }),
+})
+assert.equal(rootFolderResult.status, 'changed', 'a skill at the repository root is compared as the root tree')
+
+const noSourceUrlGit = fakeGit({ head: installedSha })
+await createGitProbe({ runGit: noSourceUrlGit.runGit, tempDir: gitTemp })({
+  entry: gitEntry({ sourceUrl: undefined }),
+})
+assert.equal(noSourceUrlGit.calls[0].args[1], 'https://github.com/owner/repo.git',
+  'a lock entry without a URL gets the one the CLI would have cloned')
+
+const enterpriseGit = fakeGit({ head: installedSha })
+await createGitProbe({ runGit: enterpriseGit.runGit, tempDir: gitTemp, env: { GH_HOST: 'ghe.example.com' } })({
+  entry: gitEntry({ sourceUrl: undefined }),
+})
+assert.equal(enterpriseGit.calls[0].args[1], 'https://ghe.example.com/owner/repo.git',
+  'GH_HOST points the clone at the enterprise host')
+
+const missingFolderGit = fakeGit({ head: movedSha, trees: { [installedSha]: { 'skills/architect': treeA } } })
+const missingFolderResult = await createGitProbe({ runGit: missingFolderGit.runGit, tempDir: gitTemp })({ entry: gitEntry() })
+assert.equal(missingFolderResult.status, 'unknown', 'a folder that is gone upstream leaves the skill undecided')
+assert.equal(missingFolderResult.reason, 'folder_missing')
+
+const unreachableGit = fakeGit({ failure: 'unreachable' })
+const unreachableResult = await createGitProbe({ runGit: unreachableGit.runGit, tempDir: gitTemp })({ entry: gitEntry() })
+assert.equal(unreachableResult.status, 'unknown', 'an unreachable source leaves the skill undecided')
+assert.equal(unreachableResult.reason, 'unreachable')
+assert.equal(unreachableGit.count((call) => call.args.includes('fetch')), 0, 'nothing is fetched without a head commit')
+
+const fetchFailedGit = fakeGit({ head: movedSha, failure: 'fetch' })
+const fetchFailedResult = await createGitProbe({ runGit: fetchFailedGit.runGit, tempDir: gitTemp })({ entry: gitEntry() })
+assert.equal(fetchFailedResult.reason, 'fetch_failed', 'a failed fetch is a separate reason')
+
+const noGit = fakeGit({ failure: 'missing' })
+const noGitProbe = createGitProbe({ runGit: noGit.runGit, tempDir: gitTemp })
+const noGitResult = await noGitProbe({ entry: gitEntry() })
+assert.equal(noGitResult.reason, 'git_unavailable', 'a machine without git says so instead of guessing')
+await noGitProbe({ entry: gitEntry({ skillPath: 'skills/author/SKILL.md' }) })
+assert.equal(noGit.calls.length, 1, 'a missing git is not spawned again for every skill')
+
+// The contract the transport relies on: a runner that cannot start git at all
+// says so, instead of reporting an ordinary failed command.
+const missingRunner = createGitRunner({
+  tempDir: gitTemp,
+  spawnFn: () => {
+    const error = new Error('spawn git ENOENT')
+    error.code = 'ENOENT'
+    throw error
+  },
+})
+const missingRun = await missingRunner(['--version'])
+assert.equal(missingRun.missing, true, 'a missing git executable is told apart from a failed command')
+console.log('ok git failures are told apart and never hide an update')
+
+/* -------------------------------------------------------------------------- */
+/* upstream lookup: which transport answers                                    */
+/* -------------------------------------------------------------------------- */
+
+/** A probe that records its calls, so a transport that was not needed is obvious. */
+function countingProbe(result) {
+  const calls = []
+  const probe = async (context) => {
+    calls.push(context)
+    return typeof result === 'function' ? result(context) : result
+  }
+  return { calls, probe }
+}
+
+const gitAnswered = countingProbe({ status: 'unchanged' })
+const apiUnused = countingProbe({ status: 'changed' })
+const gitFirst = createUpstreamProbe({ env: {}, gitProbe: gitAnswered.probe, apiProbe: apiUnused.probe })
+assert.equal((await gitFirst({ entry: gitEntry() })).status, 'unchanged', 'the git answer is used as it is')
+assert.equal(apiUnused.calls.length, 0, 'an answer from git never spends the REST quota')
+console.log('ok git answers first and the REST quota is not touched')
+
+const gitMissing = countingProbe({ status: 'unknown', reason: 'git_unavailable' })
+const apiReady = countingProbe({ status: 'unchanged' })
+const fallback = createUpstreamProbe({ env: {}, gitProbe: gitMissing.probe, apiProbe: apiReady.probe })
+assert.equal((await fallback({ entry: gitEntry() })).status, 'unchanged', 'a machine without git is served by the API')
+assert.equal(apiReady.calls.length, 1)
+
+const gitDown = countingProbe({ status: 'unknown', reason: 'unreachable' })
+const apiSpare = countingProbe({ status: 'unchanged' })
+const conservative = createUpstreamProbe({ env: {}, gitProbe: gitDown.probe, apiProbe: apiSpare.probe })
+const conservativeResult = await conservative({ entry: gitEntry() })
+assert.equal(conservativeResult.status, 'unknown')
+assert.equal(conservativeResult.reason, 'unreachable', 'a git failure keeps its own reason')
+assert.equal(apiSpare.calls.length, 0, 'without a token a git failure does not spend the API quota')
+
+const withToken = countingProbe({ status: 'unchanged' })
+const tokenFallback = createUpstreamProbe({ env: { GITHUB_TOKEN: 'secret' }, gitProbe: gitDown.probe, apiProbe: withToken.probe })
+assert.equal((await tokenFallback({ entry: gitEntry() })).status, 'unchanged', 'a token makes a second opinion affordable')
+assert.equal(withToken.calls.length, 1)
+
+const noSource = countingProbe({ status: 'unknown', reason: 'no_source' })
+const apiAfterNoSource = countingProbe({ status: 'changed' })
+const strict = createUpstreamProbe({ env: {}, gitProbe: noSource.probe, apiProbe: apiAfterNoSource.probe })
+assert.equal((await strict({ entry: {} })).reason, 'no_source', 'an entry without a source is answered without a lookup')
+assert.equal(apiAfterNoSource.calls.length, 0)
+console.log('ok the API is only asked when git cannot answer and the quota allows it')
+
+const rateLimitedApi = countingProbe({ status: 'unknown', reason: 'rate_limited' })
+const cooling = createUpstreamProbe({
+  env: {},
+  gitProbe: countingProbe({ status: 'unknown', reason: 'git_unavailable' }).probe,
+  apiProbe: rateLimitedApi.probe,
+})
+assert.equal((await cooling({ entry: gitEntry() })).reason, 'rate_limited')
+assert.equal((await cooling({ entry: gitEntry({ skillPath: 'skills/author/SKILL.md' }) })).reason, 'rate_limited')
+assert.equal(rateLimitedApi.calls.length, 1, 'a rate-limited API is left alone until the quota refills')
+console.log('ok a rate-limited API is not asked again right away')
 
 rmSync(root, { recursive: true, force: true })
 console.log('all update checks passed')

@@ -182,6 +182,7 @@ window.__ModuleLoader__.load({
       updatesFailed: '检查更新失败',
       updatesNone: '已登记的技能都是最新版本。',
       updatesFound: '个技能有更新',
+      updatesUnverified: '个技能没能核对上游状态，仍按 CLI 的结论保留。',
       updatesScopeGlobal: '全局',
       updatesApply: '更新全部',
       updatesApplying: '更新中…',
@@ -280,6 +281,7 @@ window.__ModuleLoader__.load({
       updatesFailed: 'Update check failed',
       updatesNone: 'Every tracked skill is up to date.',
       updatesFound: 'skills have updates',
+      updatesUnverified: 'skills could not be checked against upstream and keep the CLI result.',
       updatesScopeGlobal: 'Global',
       updatesApply: 'Update all',
       updatesApplying: 'Updating…',
@@ -1181,6 +1183,11 @@ window.__ModuleLoader__.load({
         return (updateReport.scopes ?? []).reduce((total, scope) => total + (scope.updates ?? []).length, 0)
       }, [updateReport])
 
+      const updateUnverified = React.useMemo(() => {
+        if (updateReport === null) return 0
+        return (updateReport.scopes ?? []).reduce((total, scope) => total + (scope.unverified ?? []).length, 0)
+      }, [updateReport])
+
       const warningText = data && Array.isArray(data.warnings) && data.warnings.length > 0
         ? t('warnRefresh')
         : null
@@ -1312,6 +1319,9 @@ window.__ModuleLoader__.load({
                         ? h('span', { className: 'dsc-group-error' }, errorText(t, scope.error))
                         : h('span', null, scope.updates.join('、')),
                     )),
+                    updateUnverified > 0
+                      ? h('p', { className: 'dsc-hint' }, `${updateUnverified} ${t('updatesUnverified')}`)
+                      : null,
                     updateTotal > 0 && updateStatus !== 'done'
                       ? h('div', null,
                         h('p', { className: 'dsc-hint' }, t('updatesApplyHint')),

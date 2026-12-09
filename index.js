@@ -33,6 +33,7 @@ import {
   createSkillUpdates,
   registryEntryOf,
 } from './lib/skill-updates.js'
+import { createUpstreamProbe } from './lib/upstream.js'
 
 /** Stable plugin name used by Cordis diagnostics. */
 export const name = 'skill-manager'
@@ -829,6 +830,20 @@ function updateContext(scope, index) {
   }
 }
 
+/**
+ * The upstream lookup, shared by every check.
+ *
+ * Its caches are what keep repeated checks cheap: the tree of a commit never
+ * changes, and the commit a ref points at is only asked for once in a while.
+ */
+let upstreamLookup
+function upstreamProbe(scope) {
+  if (upstreamLookup === undefined) {
+    upstreamLookup = createUpstreamProbe({ logger: scope?.logger })
+  }
+  return upstreamLookup
+}
+
 function updatesService(scope, context) {
   return createSkillUpdates({
     runCli: createCliRunner(),
@@ -838,6 +853,9 @@ function updatesService(scope, context) {
       logger: scope.logger,
     }),
     backupRoot: context.backupRoot,
+    // The CLI judges an update by a comparison its own lock file cannot
+    // answer for, so the source is asked what really changed.
+    probeUpstream: upstreamProbe(scope),
   })
 }
 

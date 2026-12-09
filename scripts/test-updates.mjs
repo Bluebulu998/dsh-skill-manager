@@ -13,6 +13,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createSkillFile } from '../lib/skill-file.js'
+import { createUpstreamProbe } from '../lib/upstream.js'
 import {
   collectRegistry,
   collectScopes,
@@ -280,6 +281,176 @@ assert.equal(rejected.code, 'invalid_request', 'a shell-unsafe name is refused b
 const empty = await applyService.apply(scopes, { names: [] })
 assert.equal(empty.code, 'invalid_request', 'an empty name list is refused')
 console.log('ok apply backs up, updates and restores the invocation keys')
+
+/* -------------------------------------------------------------------------- */
+/* upstream verification                                                       */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * A lock entry as the CLI writes it.
+ *
+ * `skillFolderHash` is the installed fingerprint: a 64-hex content hash for
+ * most skills, a 40-hex git tree SHA for the ones the CLI pinned as trees.
+ * The CLI compares the upstream folder tree SHA against that value, so only
+ * the 40-hex entries can be judged by the CLI's own comparison.
+ */
+function githubEntry({ hash, commit, skillPath }) {
+  return {
+    sourceType: 'github',
+    source: 'owner/repo',
+    skillPath,
+    skillFolderHash: hash,
+    commit,
+  }
+}
+
+const verifyHome = join(root, 'verify-home')
+const verifyAgentsHome = join(verifyHome, '.agents')
+mkdirSync(join(verifyAgentsHome, 'skills'), { recursive: true })
+writeFileSync(globalLockPath({ env: {}, home: verifyHome }), JSON.stringify({
+  skills: {
+    architect: githubEntry({ hash: 'a'.repeat(64), commit: '1'.repeat(40), skillPath: 'skills/architect/SKILL.md' }),
+    team: githubEntry({ hash: 'b'.repeat(40), commit: '2'.repeat(40), skillPath: 'skills/team/SKILL.md' }),
+  },
+}), 'utf8')
+const verifyScopes = collectScopes({ projects: [], agentsHome: verifyAgentsHome, env: {}, home: verifyHome })
+
+const flaggedOutput = '\u2191 architect has an update\r\n\u2191 team has an update\r\n'
+const verifyRunner = async (args) => {
+  if (args.includes('--version')) return { ok: true, code: 0, output: '1.10.1\n' }
+  return { ok: true, code: 1, output: flaggedOutput }
+}
+
+const probed = []
+const verifyService = createSkillUpdates({
+  runCli: verifyRunner,
+  editor: recordingEditor(),
+  backupRoot: join(root, 'backups'),
+  probeUpstream: async ({ name, entry }) => {
+    probed.push({ name, entry })
+    return { status: 'unchanged' }
+  },
+})
+const verifyReport = await verifyService.check(verifyScopes)
+assert.deepEqual(verifyReport.scopes[0].updates, ['team'],
+  'a skill whose upstream did not change is not reported as an update')
+assert.equal(verifyReport.total, 1, 'the total counts the verified updates only')
+assert.deepEqual(probed.map((call) => call.name), ['architect'],
+  'only the entry whose stored hash cannot be compared to a tree SHA is looked up upstream')
+console.log('ok a flagged skill whose upstream did not change is dropped')
+
+const changedService = createSkillUpdates({
+  runCli: verifyRunner,
+  editor: recordingEditor(),
+  backupRoot: join(root, 'backups'),
+  probeUpstream: async () => ({ status: 'changed' }),
+})
+const changedReport = await changedService.check(verifyScopes)
+assert.deepEqual(changedReport.scopes[0].updates, ['architect', 'team'],
+  'a skill whose upstream really moved is still reported')
+assert.deepEqual(changedReport.scopes[0].unverified, [], 'a decided lookup leaves nothing unverified')
+console.log('ok a flagged skill whose upstream moved is kept')
+
+const failingService = createSkillUpdates({
+  runCli: verifyRunner,
+  editor: recordingEditor(),
+  backupRoot: join(root, 'backups'),
+  probeUpstream: async () => { throw new Error('network is down') },
+})
+const failingReport = await failingService.check(verifyScopes)
+assert.deepEqual(failingReport.scopes[0].updates, ['architect', 'team'],
+  'a lookup that failed keeps the skill on the list')
+assert.deepEqual(failingReport.scopes[0].unverified, ['architect'],
+  'the skill that could not be decided is marked as unverified')
+console.log('ok a skill that could not be checked stays on the list and is marked')
+
+/* -------------------------------------------------------------------------- */
+/* upstream lookup                                                             */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * A stand-in for the GitHub API.
+ *
+ * The lookup asks for the commit a ref points at, and for the tree of a ref
+ * or a commit when the commit alone does not answer the question. The tree
+ * carries the SHA of every folder, which is what a skill folder is compared
+ * by.
+ */
+function fakeGithub({ head, trees = {}, fail = false }) {
+  const calls = []
+  const fetchImpl = async (url, options) => {
+    calls.push({ url, options })
+    if (fail) return { ok: false, status: 403, json: async () => ({}) }
+    if (url.includes('/commits?')) {
+      return { ok: true, status: 200, json: async () => [{ sha: head }] }
+    }
+    const ref = Object.keys(trees).find((candidate) => url.includes(`/trees/${encodeURIComponent(candidate)}?`))
+    if (ref === undefined) return { ok: false, status: 404, json: async () => ({}) }
+    const tree = trees[ref]
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        sha: tree.sha,
+        tree: tree.folders.map((folder) => ({ type: 'tree', path: folder.path, sha: folder.sha })),
+      }),
+    }
+  }
+  return { calls, fetchImpl }
+}
+
+const commitSha = 'c'.repeat(40)
+const probeEntry = {
+  sourceType: 'github',
+  source: 'owner/repo',
+  skillPath: 'skills/architect/SKILL.md',
+  commit: commitSha,
+}
+
+const stillThere = fakeGithub({ head: commitSha })
+const stillProbe = createUpstreamProbe({ env: {}, fetchImpl: stillThere.fetchImpl })
+const stillResult = await stillProbe({ name: 'architect', entry: probeEntry })
+assert.equal(stillResult.status, 'unchanged', 'a repository that still points at the installed commit did not change')
+assert.equal(stillThere.calls.filter((call) => call.url.includes('/git/trees/')).length, 0,
+  'the cheap question is asked first, the trees are not fetched at all')
+
+const movedUpstream = fakeGithub({
+  head: 'd'.repeat(40),
+  trees: {
+    HEAD: { sha: 'tree-2', folders: [{ path: 'skills/architect', sha: 'folder-2' }] },
+    [commitSha]: { sha: 'tree-1', folders: [{ path: 'skills/architect', sha: 'folder-1' }] },
+  },
+})
+const movedProbe = createUpstreamProbe({ env: {}, fetchImpl: movedUpstream.fetchImpl })
+const movedResult = await movedProbe({ name: 'architect', entry: probeEntry })
+assert.equal(movedResult.status, 'changed', 'a different folder tree upstream means the skill moved')
+
+const folderSame = fakeGithub({
+  head: 'd'.repeat(40),
+  trees: {
+    HEAD: { sha: 'tree-2', folders: [{ path: 'skills/architect', sha: 'folder-1' }] },
+    [commitSha]: { sha: 'tree-1', folders: [{ path: 'skills/architect', sha: 'folder-1' }] },
+  },
+})
+const folderSameProbe = createUpstreamProbe({ env: {}, fetchImpl: folderSame.fetchImpl })
+const folderSameResult = await folderSameProbe({ name: 'architect', entry: probeEntry })
+assert.equal(folderSameResult.status, 'unchanged',
+  'a repository that moved without touching the skill folder did not change the skill')
+
+const limitedProbe = createUpstreamProbe({
+  env: {},
+  fetchImpl: async () => ({ ok: false, status: 403, json: async () => ({}) }),
+})
+const limitedResult = await limitedProbe({ name: 'architect', entry: probeEntry })
+assert.equal(limitedResult.status, 'unknown', 'a repository that cannot be read leaves the skill undecided')
+assert.equal(limitedResult.reason, 'rate_limited', 'the API refusing the request for too many calls is told apart')
+
+const tokenProbe = createUpstreamProbe({ env: { GITHUB_TOKEN: 'secret-token' }, fetchImpl: stillThere.fetchImpl })
+await tokenProbe({ name: 'architect', entry: probeEntry })
+const authorized = stillThere.calls.find((call) => call.options?.headers?.Authorization !== undefined)
+assert.ok(authorized, 'a configured token is sent to the API')
+assert.equal(authorized.options.headers.Authorization, 'Bearer secret-token')
+console.log('ok the upstream lookup compares the skill folder at the installed commit and at the ref')
 
 rmSync(root, { recursive: true, force: true })
 console.log('all update checks passed')

@@ -24,6 +24,7 @@ lib/frontmatter.js    frontmatter 解析与改写（yaml 2.9.1，与 provider �
 lib/skill-file.js     技能文件读写（fs 服务 / Node 回退、版本守卫、失效通知）
 lib/inventory-index.js inventory 快照与按规范化路径查询（技能 / 扫描根 / 项目根）
 lib/skill-updates.js  skills CLI 更新：锁文件范围、跑 CLI、解析输出、备份与调用开关重写；也负责读锁文件里的登记来源（collectRegistry / registryEntryOf）
+lib/upstream.js       上游复核：查 ref 现在的 commit 与技能目录的 tree SHA，判断技能是不是真的变了
 lib/classification.js  页面分类唯一所有者：displaySource / displayRank / readOnly / group
 client.js             浏览器半：侧栏入口 + 主页面（React.createElement，无 JSX/无构建）
 locale/{zh,en}.json   包级 locale 元数据
@@ -94,6 +95,7 @@ scripts/probe-local.mjs 对本机真实目录跑一次发现，不开窗口、�
 
 16. **卡片上的来源徽标来自 skills CLI 的锁文件，不是扫描来源。** `lib/skill-updates.js` 的 `collectRegistry()` 按**扫描根目录**把锁文件读成一张表：全局锁管 `agentsHome/skills`，项目锁管 `<project>/.agents/skills`。`registryEntryOf()` 先按技能 `name` 查、其次按目录名查，命中才给技能加 `registry` 字段（`source` / `sourceType` / `sourceUrl` / `pluginName` / `commit` / `installedAt` / `scope`）。客户端只渲染 `registry.source`（缺了退回 `sourceUrl`），tooltip 放其余字段；**没有 `registry` 字段的技能不显示徽标**——手动装的技能查不到来源是 CLI 的语义，不是 bug。注意别和 `displaySource`（provider 的扫描来源标签）混为一谈，两者含义不同。
 17. **更新检查只用 `skills` CLI 的锁文件范围。** `lib/skill-updates.js` 的 `collectScopes()` 只认全局锁 `~/.agents/.skill-lock.json`（设了 `XDG_STATE_HOME` 时是 `$XDG_STATE_HOME/skills/.skill-lock.json`）和各项目根的 `skills-lock.json`；手动装的技能查不到，这是 CLI 的语义不是缺陷。`check` 只有文本输出（`--json` 不支持），所以 `parseCheckOutput()` 解析 `↑ <name> has an update` 行，并按锁文件的键过滤——不在锁里的名字一律丢弃。**跑 CLI 不能用管道**：DSH Windows 沙箱拒绝管道句柄（和 `scripts/build.mjs` 里 `stdio: 'inherit'` 同一条限制），所以 `createCliRunner()` 打开一个临时日志文件当 `stdio` 描述符，并给子进程 `shell: true`（Windows 上 `npx` 是 `.cmd`）；`shell: true` 不转义参数，因此每个参数先过 `SAFE_TOKEN`。更新是整目录重装：先 `cpSync` 备份到 `<dshHome>/skill-manager-backups/<时间戳>/`，记录 `parseSkill()` 的两个开关，CLI 跑完再按需用 `createSkillFile()` 写回；apply 之后必须 `index.invalidate()`。真实 `skills update` 至今只在夹具里跑过，没有对真技能执行过。
+18. **CLI 的「有更新」结论对内容哈希条目不可信。** `skills` CLI 1.10.1 的全局检查拿上游目录的 git tree SHA（40 hex）去比锁文件里的 `skillFolderHash`；多数条目存的是内容哈希（64 hex），两者永不相等 → 上游根本没动也报「有更新」（本机 35 个里报 34 个）。CLI 自己的 TTY 提示只认 40 hex 条目（`lockedSkills()` 用 `TREE_SHA.test()` 过滤），说明这是上游的格式错配，别改 CLI。插件侧用 `lib/upstream.js` 复核：先比该 ref 现在的 commit 与锁文件里的 `commit`（相同即仓库没动，1 次请求/仓库），不同才取 ref 与 commit 两棵 tree 比技能目录的 tree SHA；复核为「未变」的条目从 `updates` 里去掉，复核不出来的保留并记进 `unverified`（不会藏掉真更新）。无 `GITHUB_TOKEN` 时 GitHub API 只有 60 次/小时，限速后条目全落成 `unknown`。
 
 ## 6. 改完如何生效
 

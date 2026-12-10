@@ -8,7 +8,7 @@ argument-hint: "Plugin directory, and what to verify (visual, range, responsive,
 
 Works for any DSH plugin. The reliable route is a throwaway DSH web instance serving the plugin bundle. The desktop app is Electron-managed and cannot be booted from the CLI; its inspector target (`/json/list` on the inspector port) only exposes the host page, not the plugin renderer.
 
-Routes: real web instance (default; required before reporting success) · static harness (§4b, client.js-only fast loop) · host probes (`node`, `scripts/probe.mjs`, no browser).
+Routes: real web instance (default; required before reporting success) · static harness (§4b, client.js-only fast loop) · host probe (`npm run probe` when the plugin has one, no browser).
 
 ## 1. Read the plugin
 
@@ -134,11 +134,10 @@ Also kill leftover background `dsh plugin`/`pnpm` child processes, remove the te
 - Screenshots land in `.playwright-cli/`. Add it to the repo `.gitignore`; never commit test screenshots.
 - `playwright-cli open` first; wait after clicking the sidebar entry — an immediate `find` reports "No matches" while the slot mounts.
 - Prefer `getByRole(..., { exact: true })` or snapshot refs over `:has-text` (strict-mode collisions with workspace pickers).
-- Use `node` for host probes when possible: this environment's Node has `node:sqlite`; the Electron `ELECTRON_RUN_AS_NODE` invocation can detach and swallow output.
-- Long queries are fine: a full report over the real DB takes ~0.5s; the route also caches, so a blank second call usually means "cached", not "broken".
+- Use `node` for host probes when possible: the Electron `ELECTRON_RUN_AS_NODE` invocation can detach and swallow output.
 
 ## Useful pairings
 
 - `tdd` — write the failing data/UI test first.
 - `diagnosing-bugs` — when the page crashes instead of rendering.
-- The plugin's own `scripts/probe.mjs` / `scripts/smoke-route.mjs` — host-side checks that don't need a browser.
+- The plugin's own host-side probe, when it ships one (this repo: `npm run probe`, i.e. `scripts/probe-local.mjs`); it needs no browser. If the plugin has no probe script, use `node` with the plugin's exports.

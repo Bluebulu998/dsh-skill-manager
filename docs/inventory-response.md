@@ -1,6 +1,6 @@
 # Inventory 响应形状
 
-`GET /api/dsh-skill-manager/inventory` 返回下面这个结构。页面直接读这些字段名，改名前先改客户端。
+`GET /api/dsh-skill-manager/inventory` 返回下面这个结构。页面直接读这些字段名，改名前先改客户端。下面的示例由 `lib/contracts.js` 的 `validateInventory()` 校验，`npm run audit` 会用同一个校验器跑一遍。
 
 ```json
 { "ok": true, "generatedAt": "...",

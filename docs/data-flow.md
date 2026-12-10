@@ -9,7 +9,7 @@
    - 根收集完后由 `lib/classification.js` 的 `classifyRoot()` 附上 `displaySource` / `displayRank` / `readOnly` / `group`；技能继承同一组字段。归档根显示为 `bundled`（provider 的 `source` 仍是 `custom`），`displayRank` 是页面顺序（全局在前），与 `rank`（同名遮蔽优先级）无关。页面只渲染这些字段，不再自己判断来源顺序、归档或扫描根。
 2. **扫描**：`discover()` 按根逐个 `scanRoot()`，规则与本地提供器一致：
    - 目录 → `<dir>/SKILL.md`（目录名不参与身份判定）；文件 → 以 `.md` 结尾（大小写敏感）；
-   - 条目按名字排序后再解析，与 provider 的 `discoverRoot` 顺序一致；
+   - 条目按名字排序后再解析，与 provider 的发现顺序一致；
    - `.system` 只在 `user-dsh` 根跳过（provider 只对这一根设 `skipSystem: true`）；其它根扫描点开头条目，包括 `.foo` 目录和 `.flat.md`；
    - 没有单文件大小上限；全量扫描是同步的，只发生在页面加载 / 手动刷新和索引未命中后的一次重建，超大文件仍会占用主线程（后续方向是异步 `readdir`）；
    - 非 `trustedHost` 根按 fs 适配器读取：前 8 KiB 含 NUL 视为二进制，非法 UTF-8 整条拒绝；`bundled` 根是 `trustedHost`，按 Node 的宽松解码；

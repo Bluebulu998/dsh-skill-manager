@@ -2,6 +2,7 @@ import { existsSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { apply } from '../index.js'
+import { ROUTES, validateInventory } from '../lib/contracts.js'
 
 const root = mkdtempSync(join(tmpdir(), 'dsh-skill-manager-'))
 const workspace = join(root, 'workspace')
@@ -185,6 +186,23 @@ function call(path, init) {
 const inventoryResponse = await call('/api/dsh-skill-manager/inventory')
 const inventory = await inventoryResponse.json()
 if (inventoryResponse.status !== 200 || inventory.ok !== true) throw new Error(`inventory failed: ${JSON.stringify(inventory)}`)
+
+// The response shape is a contract, not a convention: the same validator runs
+// over the documented example in `npm run audit`.
+const contractProblems = validateInventory(inventory)
+if (contractProblems.length > 0) {
+  throw new Error(`inventory violates lib/contracts.js:\n${contractProblems.join('\n')}`)
+}
+const registeredRoutes = [...routes.values()]
+if (registeredRoutes.length !== Object.keys(ROUTES).length) {
+  throw new Error(`expected ${Object.keys(ROUTES).length} registered routes, got ${registeredRoutes.length}`)
+}
+for (const route of Object.values(ROUTES)) {
+  const hit = registeredRoutes.find((entry) => entry.path === route.path)
+  if (!hit) throw new Error(`route not registered: ${route.path}`)
+  if (!hit.methods.includes(route.method)) throw new Error(`route ${route.path} must accept ${route.method}, got ${hit.methods.join(',')}`)
+}
+console.log('ok the inventory response and route table satisfy lib/contracts.js')
 if (inventory.skills.length !== 8) throw new Error(`expected 8 skills, got ${inventory.skills.length}`)
 if (!inventory.roots.some((entry) => entry.source === 'project-dsh' && entry.exists)) throw new Error('missing project root')
 if (!inventory.roots.some((entry) => entry.source === 'user-dsh')) throw new Error('missing user root')
@@ -366,6 +384,20 @@ const revealUnknown = await call('/api/dsh-skill-manager/reveal', {
 })
 if (revealUnknown.status !== 403) throw new Error(`expected 403 for a non-root folder, got ${revealUnknown.status}`)
 console.log('ok reveal rejects non-root folders')
+
+// An archive root is a real scan root but has no folder to open: the route
+// must answer 422 before spawning the file manager (which would open Explorer
+// on this machine).
+const revealArchive = await call('/api/dsh-skill-manager/reveal', {
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({ path: archiveRoot }),
+})
+const revealArchiveBody = await revealArchive.json()
+if (revealArchive.status !== 422 || revealArchiveBody.code !== 'unsupported_root') {
+  throw new Error(`an archive root must be rejected as unsupported, got ${revealArchive.status} ${JSON.stringify(revealArchiveBody)}`)
+}
+console.log('ok reveal refuses a directory inside the installation archive')
 
 for (const [name, value] of previousEnv) {
   if (value === undefined) delete process.env[name]

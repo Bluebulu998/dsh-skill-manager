@@ -23,6 +23,7 @@ import { dirname, join, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { TextDecoder } from 'node:util'
 import { classifyRoot, isArchivePath, providerRankOf } from './lib/classification.js'
+import { INVOCATION_FLAGS, ROUTES } from './lib/contracts.js'
 import { parseSkill } from './lib/frontmatter.js'
 import { createInventoryIndex } from './lib/inventory-index.js'
 import { createSkillFile } from './lib/skill-file.js'
@@ -41,11 +42,13 @@ export const name = 'skill-manager'
 /** No hard service dependency: every service is optional and checked. */
 export const inject = []
 
-const INVENTORY_PATH = '/api/dsh-skill-manager/inventory'
-const INVOCATION_PATH = '/api/dsh-skill-manager/invocation'
-const REVEAL_PATH = '/api/dsh-skill-manager/reveal'
-const UPDATES_CHECK_PATH = '/api/dsh-skill-manager/updates/check'
-const UPDATES_APPLY_PATH = '/api/dsh-skill-manager/updates/apply'
+// Route paths come from `lib/contracts.js`; the browser half repeats the same
+// literals (it cannot import this module), and `npm run audit` keeps them equal.
+const INVENTORY_PATH = ROUTES.inventory.path
+const INVOCATION_PATH = ROUTES.invocation.path
+const REVEAL_PATH = ROUTES.reveal.path
+const UPDATES_CHECK_PATH = ROUTES.updatesCheck.path
+const UPDATES_APPLY_PATH = ROUTES.updatesApply.path
 
 const MAX_BODY_BYTES = 64 * 1024
 const REVEAL_SPAWN_TIMEOUT_MS = 1500
@@ -128,8 +131,13 @@ function nearestProjectRoot(start) {
  * host row registers globally, while every shipped preset declares its local
  * provider as a child of the `dsh-agent-preset` row, so both shapes are read
  * here. Configuration stays read-only: the page never edits it.
+ *
+ * Exported for `scripts/test-roots.mjs` only: both row shapes are easy to break
+ * in a refactor and cannot be reached through the public `apply()` without a
+ * full host fixture.
+ * @internal
  */
-function providerConfigs(scope) {
+export function providerConfigs(scope) {
   const configs = []
   const push = (config) => {
     if (config && typeof config === 'object' && !Array.isArray(config)) configs.push(config)
@@ -683,7 +691,7 @@ async function readBody(request) {
 
 function assertFlags(value) {
   const next = {}
-  for (const key of ['modelInvocable', 'userInvocable']) {
+  for (const key of INVOCATION_FLAGS) {
     if (value[key] === undefined) continue
     if (typeof value[key] !== 'boolean') return undefined
     next[key] = value[key]
@@ -740,8 +748,12 @@ async function handleInvocation(scope, index, request) {
  * splits its own command line at commas and equals signs, and it rejects
  * percent-encoded non-ASCII by opening the Documents folder instead, so a raw
  * path can silently open the wrong folder.
+ *
+ * Exported for `scripts/test-reveal.mjs`: the encoding is the part that used to
+ * open the wrong folder silently, and it deserves an executable example.
+ * @internal
  */
-function explorerTarget(windowsPath) {
+export function explorerTarget(windowsPath) {
   return pathToFileURL(windowsPath, { windows: true }).href
     .replace(/(?:%[89A-F][0-9A-F])+/gi, (escaped) => decodeURIComponent(escaped))
     .replaceAll(',', '%2C')

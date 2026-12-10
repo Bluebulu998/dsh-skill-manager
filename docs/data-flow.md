@@ -32,7 +32,7 @@
    - `get`/`emit` 是必需参数，缺失时构造即抛 `TypeError`——不静默降级到 Node 回退写，也不静默跳过失效通知；`logger` 可选，只记录失效通知失败。
    - 路径落在 `.asar` 内时 handler 直接 403 `read_only_source`（按路径判断，不按 source）。
    - 读内容前同时抓两个版本令牌：provider 的 `fs.stat().version` 和 Node 的 `mtimeNs:size`（bigint stat）。
-   - 有 `fs.writeText` 时用 `replaceIfVersion` + `workspace-write` 沙箱，`writableRoot` 取 inventory 的 `skill.rootPath`；provider version 拿不到（`stat` 抛错、返回 `undefined` 或没有 `version`）一律返回 `409 stale_unverifiable`，**绝不无守卫覆盖**。没有 `fs` 服务（或服务不能写）时走 Node 原子写：同目录 `.SKILL.md.dsh-skill-manager-<pid>-<ts>.tmp`，`renameSync` 前再比一次 `mtimeNs:size`，失败无条件删临时文件。
+   - 有 `fs.writeText` 时用 `replaceIfVersion` + `workspace-write` 沙箱，`writableRoot` 取 inventory 的 `skill.rootPath`；围栏按 **realpath 之后**的目标判范围，扫描根若只是目录联接（`~/.agents/skills/<name>` 指向别的盘）就不算包含，`skill.rootPath` 不含真实目标时改用该文件所在目录（`dirname`，已 canonical）。provider version 拿不到（`stat` 抛错、返回 `undefined` 或没有 `version`）一律返回 `409 stale_unverifiable`，**绝不无守卫覆盖**。没有 `fs` 服务（或服务不能写）时走 Node 原子写：同目录 `.SKILL.md.dsh-skill-manager-<pid>-<ts>.tmp`，`renameSync` 前再比一次 `mtimeNs:size`，失败无条件删临时文件。
    - 改写由 `lib/frontmatter.js` 负责：先按行原位改，保留注释（含被改键行尾的注释）/CRLF/正文；用 `parseSkill` 校验；不一致（flow 映射、锚点等）再对原始文本做 YAML Document 重写。改写后回读并用 `parseSkill` 确认，`refreshed` 反映真实结果。
    - 成功后**无条件**发 `fs/observed`（`{kind:'present', version?}`，name `edit`）：writer 没回 version 时会再 `stat` 一次，仍拿不到就只发 `{kind:'present'}`——保存后立即生效不能依赖 writer 的返回值。没有 `fs` 服务时用 `{displayPath, targetKey}` 路径替身，因为监听方只读 `displayPath`。
 6. **引用图**：`scanRouteReferences()` 从每个 `modelInvocable !== false` 的正文里抽技能文件路径——只认 `.dsh`/`.agents` 下的 `skills` 根，以及安装包内的 `app.asar/dsh/skills`（两种根形态对应正则里的两条交替）。`existsSync` 判存续，`app.asar` 内的路径只标 `archive: true` 不算断链（Node 看不见归档内部）。反向索引给每个技能填 `referencedBy`，断链汇总成一条 warning。

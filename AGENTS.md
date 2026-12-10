@@ -31,6 +31,7 @@ DSH Desktop 的本地 Bundle：左侧栏「技能管理」页，列出本地技�
 7. **打开目录要可见窗口加文件 URI 编码。** Explorer 按逗号/等号拆参数；`windowsHide: true` 属于 CLI 子进程，不要抄到 reveal。
 8. **前端只渲染宿主分类。** `displaySource` / `displayRank` / `readOnly` / `group` 由宿主算一次；页面不要再推导来源、归档或扫描根。
 9. **`skills` CLI 只认锁文件。** 手动安装的技能没有来源、也查不到更新；这是 CLI 语义，不是本页缺陷。
+10. **写沙箱的根要真的包含目标。** 技能目录常是目录联接（`~/.agents/skills/<name>` → 别的盘），`skill.rootPath` 只是别名，而 `fs` 围栏按 realpath 判定，会给 `FS_SANDBOX_DENIED`（页面只显示「无法写入」）。`lib/skill-file.js` 在根不包含目标时收窄到该文件所在目录，别改回只传扫描根。
 
 ## 改哪里先读哪里
 

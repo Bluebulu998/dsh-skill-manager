@@ -7,11 +7,13 @@
  *   waiting for the watcher (P1-2), including when the writer returns no version;
  * - a stat that throws or reports nothing is `stale_unverifiable`, never a
  *   generic read failure;
- * - a failed write never leaves its `.tmp` sibling in the skill directory (P1-3).
+ * - a failed write never leaves its `.tmp` sibling in the skill directory (P1-3);
+ * - a skill reached through a directory junction gets a fence root that really
+ *   contains it, instead of the alias the scan reports.
  */
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, sep } from 'node:path'
 import { apply } from '../index.js'
 import { createSkillFile } from '../lib/skill-file.js'
 
@@ -42,6 +44,19 @@ const previousEnv = new Map(MANAGED_ENV.map((envName) => [envName, process.env[e
 process.env.DSH_HOME = userHome
 process.env.DSH_AGENTS_HOME = join(root, 'agents')
 delete process.env.DSH_BUNDLED_SKILL_DIR
+
+// A junction-aliased skill: `~/.agents/skills/<name>` is a link to a directory
+// outside the scan root, so the inventory identity (the realpath) is not under
+// the root the scan reports. That is the shape that made writes fail with
+// `FS_SANDBOX_DENIED` on a real desktop.
+const aliasedSkillDir = join(root, 'linked-elsewhere', 'linked-demo')
+mkdirSync(aliasedSkillDir, { recursive: true })
+const aliasedFile = join(aliasedSkillDir, 'SKILL.md')
+writeFileSync(aliasedFile, '---\nname: linked-demo\ndescription: Junction-aliased skill\n---\nBody\n', 'utf8')
+mkdirSync(join(root, 'agents', 'skills'), { recursive: true })
+const linkPath = join(root, 'agents', 'skills', 'linked-demo')
+symlinkSync(aliasedSkillDir, linkPath, process.platform === 'win32' ? 'junction' : 'dir')
+const aliasedPath = realpathSync.native(aliasedFile)
 
 function tempFiles() {
   return readdirSync(skillDir).filter((entry) => entry.includes('.dsh-skill-manager-') && entry.endsWith('.tmp'))
@@ -216,6 +231,58 @@ if (quietEvents.length !== 1) {
 }
 if (quiet.body.refreshed !== true) throw new Error('the versionless write was not verified against the file')
 console.log('ok a successful write without a returned version still emits fs/observed')
+
+/* -------------------------------------------------------------------------- */
+/* A junction-aliased skill is fenced by a root that contains it              */
+/* -------------------------------------------------------------------------- */
+
+// `dsh-fs-sandbox` contains a write by canonicalizing the target and requiring
+// it under the policy's workspace root. This fence reproduces that verdict, so
+// passing the scan root as the policy root fails exactly like the desktop did:
+// the canonical target of an aliased skill is never under the alias.
+function fenceAllows(policy, target) {
+  if (policy?.mode !== 'workspace-write') return false
+  const sensitive = process.platform !== 'win32'
+  const comparable = (value) => (sensitive ? value : value.toLowerCase())
+  const root = comparable(realpathSync.native(policy.workspaceRoot))
+  const file = comparable(target.targetKey)
+  return file === root || file.startsWith(root.endsWith(sep) ? root : root + sep)
+}
+
+const policies = []
+const fencedFs = {
+  async resolve(path) { return { displayPath: path, targetKey: realpathSync.native(path) } },
+  async stat() { return { version: 'fenced-1', type: 'file' } },
+  async readText(target) { return readFileSync(target.displayPath, 'utf8') },
+  async writeText(target, text, expected, signal, policy) {
+    policies.push(policy)
+    if (!fenceAllows(policy, target)) {
+      throw Object.assign(
+        new Error(`cannot write "${target.displayPath}": file access denied under workspace-write mode`),
+        { code: 'FS_SANDBOX_DENIED' },
+      )
+    }
+    writeFileSync(target.displayPath, text, 'utf8')
+    return { operation: 'update', version: 'fenced-2' }
+  },
+}
+const fenced = makeHost({ fs: fencedFs })
+const aliasedWrite = await fenced.call('/api/dsh-skill-manager/invocation', toggle(aliasedPath, { userInvocable: false }))
+if (aliasedWrite.status !== 200 || aliasedWrite.body.ok !== true) {
+  throw new Error(`a junction-aliased skill must stay writable, got ${aliasedWrite.status} ${JSON.stringify(aliasedWrite.body)}`)
+}
+if (!readFileSync(aliasedPath, 'utf8').includes('user-invocable: false')) throw new Error('the aliased write did not reach the target file')
+if (realpathSync.native(policies.at(-1).workspaceRoot) !== realpathSync.native(aliasedSkillDir)) {
+  throw new Error(`the fence root must be the file directory for an alias, got ${policies.at(-1).workspaceRoot}`)
+}
+// The guard must not be widened for everyone: a skill the scan root really
+// contains keeps the coarser root, so the fence still covers the whole root.
+const plainWrite = await fenced.call('/api/dsh-skill-manager/invocation', toggle(skillPath, { userInvocable: false }))
+if (plainWrite.status !== 200) throw new Error(`a scan-root skill must stay writable, got ${plainWrite.status}`)
+if (realpathSync.native(policies.at(-1).workspaceRoot) !== realpathSync.native(join(userHome, 'skills'))) {
+  throw new Error(`a contained skill must keep the scan root as the fence root, got ${policies.at(-1).workspaceRoot}`)
+}
+console.log('ok a junction-aliased skill is fenced by its own directory and a contained one by the scan root')
 
 for (const [envName, value] of previousEnv) {
   if (value === undefined) delete process.env[envName]

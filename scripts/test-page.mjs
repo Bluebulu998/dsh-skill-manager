@@ -80,6 +80,8 @@ const inventoryPayload = {
     {
       name: 'demo-skill',
       description: 'A demo skill used by the page test.',
+      wordCount: 1500,
+      descriptionWordCount: 8,
       path: 'D:\\work\\.dsh\\skills\\demo\\SKILL.md',
       rootPath: 'D:\\work\\.dsh\\skills',
       rootDisplayPath: 'D:\\work\\.dsh\\skills',
@@ -107,6 +109,8 @@ const inventoryPayload = {
     {
       name: 'other-skill',
       description: 'A second project skill from another repository.',
+      wordCount: 2500,
+      descriptionWordCount: 7,
       path: 'D:\\other\\.agents\\skills\\other\\SKILL.md',
       rootPath: 'D:\\other\\.agents\\skills',
       rootDisplayPath: 'D:\\other\\.agents\\skills',
@@ -125,6 +129,9 @@ const inventoryPayload = {
     {
       name: 'quiet-skill',
       description: 'A skill hidden from the model.\n',
+      // Deliberately above the red threshold: a hidden skill must stay muted.
+      wordCount: 300,
+      descriptionWordCount: 120,
       path: 'C:\\Users\\demo\\.dsh\\skills\\quiet\\SKILL.md',
       rootPath: 'C:\\Users\\demo\\.dsh\\skills',
       rootDisplayPath: '~\\.dsh\\skills',
@@ -142,6 +149,8 @@ const inventoryPayload = {
     {
       name: 'packaged-skill',
       description: 'A skill that ships inside the installation archive.',
+      wordCount: 900,
+      descriptionWordCount: 80,
       path: `${ARCHIVE_ROOT}\\packaged-skill\\SKILL.md`,
       rootPath: ARCHIVE_ROOT,
       rootDisplayPath: ARCHIVE_ROOT,
@@ -380,6 +389,51 @@ const quietPath = quietRow && pathOf(quietRow)
 if (!quietPath || textOf(quietPath) !== '~\\.dsh\\skills\\quiet') throw new Error(`global row should keep the home-relative scan root, got ${quietPath && textOf(quietPath)}`)
 if (quietPath.props.title !== 'C:\\Users\\demo\\.dsh\\skills\\quiet\\SKILL.md') throw new Error('global row should keep the full path as a tooltip')
 console.log('ok group headers show full directories and rows keep their path bases')
+
+// Word-count chips: two counts on each row, coloured by threshold, and a
+// description count that greys out whenever the model cannot see the skill.
+function countChipsOf(row) {
+  return find(row, (node) => node.props && typeof node.props.className === 'string'
+    && node.props.className.split(' ').includes('dsc-count-chip'))
+}
+const demoChips = countChipsOf(demoRow)
+if (demoChips.length !== 2) throw new Error(`expected two word-count chips per row, got ${demoChips.length}`)
+if (demoChips[0].props.className !== 'dsc-count-chip') throw new Error(`short description count should stay neutral: ${demoChips[0].props.className}`)
+if (textOf(demoChips[0]) !== '描述 8 词') throw new Error(`description chip text wrong: ${textOf(demoChips[0])}`)
+if (!demoChips[0].props.title.includes('>70 橙') || !demoChips[0].props.title.includes('>100 红')) {
+  throw new Error(`description chip tooltip should state thresholds: ${demoChips[0].props.title}`)
+}
+if (demoChips[1].props.className !== 'dsc-count-chip is-orange') {
+  throw new Error(`a 1,500-word SKILL.md should be orange: ${demoChips[1].props.className}`)
+}
+if (textOf(demoChips[1]).replace(/\|/g, '') !== 'SKILL.md 1,500 词') {
+  throw new Error(`SKILL.md chip text wrong: ${textOf(demoChips[1])}`)
+}
+if (!demoChips[1].props.title.includes('>1,000 橙') || !demoChips[1].props.title.includes('>2,000 红')) {
+  throw new Error(`file chip tooltip should state thresholds: ${demoChips[1].props.title}`)
+}
+const otherChips = countChipsOf(otherRow)
+if (otherChips[1].props.className !== 'dsc-count-chip is-red') {
+  throw new Error(`a 2,500-word SKILL.md should be red: ${otherChips[1].props.className}`)
+}
+const quietChips = countChipsOf(quietRow)
+if (quietChips[0].props.className !== 'dsc-count-chip is-muted') {
+  throw new Error(`a hidden skill's description count must stay muted: ${quietChips[0].props.className}`)
+}
+if (!quietChips[0].props.title.includes('模型不可见')) {
+  throw new Error(`muted chip tooltip should explain the grey state: ${quietChips[0].props.title}`)
+}
+if (quietChips[1].props.className !== 'dsc-count-chip') {
+  throw new Error(`a 300-word SKILL.md should stay neutral: ${quietChips[1].props.className}`)
+}
+const packagedChips = countChipsOf(rowFor(
+  groupSections.find((section) => textOf(section).includes('packaged-skill')),
+  'packaged-skill',
+))
+if (packagedChips[0].props.className !== 'dsc-count-chip is-orange') {
+  throw new Error(`an 80-word description should be orange: ${packagedChips[0].props.className}`)
+}
+console.log('ok word-count chips follow thresholds and grey out hidden descriptions')
 const archiveGroup = groupSections.find((section) => textOf(section).includes('packaged-skill'))
 if (!archiveGroup || !textOf(archiveGroup).includes('内置')) throw new Error('packaged skill should be grouped as bundled')
 if (!textOf(archiveGroup).includes('位于安装包内，只读')) throw new Error('packaged skill should be marked read-only')
@@ -465,6 +519,10 @@ quietBox.props.onChange({ target: { checked: true } })
 tree = await settle()
 const enabled = find(tree, (node) => node.type === 'input' && node.props && node.props.checked === true && node.props['aria-label'] === '对模型可见 quiet-skill')
 if (enabled.length !== 1) throw new Error('optimistic update did not flip the checkbox')
+const quietVisibleRow = rowFor(find(tree, (node) => node.props && node.props.className === 'dsc-source-group' && textOf(node).includes('quiet-skill'))[0], 'quiet-skill')
+if (countChipsOf(quietVisibleRow)[0].props.className !== 'dsc-count-chip is-red') {
+  throw new Error('making a skill model-visible should restore its description threshold colour')
+}
 const saveCall = calls.find((call) => call.path.endsWith('/invocation'))
 if (!saveCall) throw new Error('no invocation request was sent')
 if (JSON.parse(saveCall.init.body).path !== 'C:\\Users\\demo\\.dsh\\skills\\quiet\\SKILL.md') throw new Error('wrong save path')

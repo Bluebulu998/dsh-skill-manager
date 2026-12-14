@@ -54,6 +54,7 @@ const MAX_BODY_BYTES = 64 * 1024
 const REVEAL_SPAWN_TIMEOUT_MS = 1500
 
 const BINARY_SAMPLE_BYTES = 8192
+const WORD_SEGMENTER = new Intl.Segmenter('zh', { granularity: 'word' })
 
 /* -------------------------------------------------------------------------- */
 /* Small utilities                                                             */
@@ -101,6 +102,21 @@ function shortenHome(value) {
 
 function errorMessage(error) {
   return error instanceof Error ? error.message : String(error)
+}
+
+/**
+ * Count word-like segments with the built-in Chinese-aware segmenter, so a
+ * Chinese sentence contributes real words instead of one whitespace token.
+ * Punctuation and symbols are skipped; empty text is zero words.
+ * @internal
+ */
+export function countWords(text) {
+  if (typeof text !== 'string' || text.length === 0) return 0
+  let words = 0
+  for (const segment of WORD_SEGMENTER.segment(text)) {
+    if (segment.isWordLike) words += 1
+  }
+  return words
 }
 
 function statDirectory(path) {
@@ -559,6 +575,8 @@ function discover(scope) {
       byPath.set(key, {
         name: skill.name,
         description: skill.description,
+        wordCount: countWords(skill.text),
+        descriptionWordCount: countWords(skill.description),
         ...(skill.whenToUse ? { whenToUse: skill.whenToUse } : {}),
         path: skill.file,
         rootPath: root.path,

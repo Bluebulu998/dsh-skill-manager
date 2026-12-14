@@ -1,7 +1,7 @@
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { apply } from '../index.js'
+import { apply, countWords } from '../index.js'
 import { ROUTES, validateInventory } from '../lib/contracts.js'
 
 const root = mkdtempSync(join(tmpdir(), 'dsh-skill-manager-'))
@@ -230,6 +230,17 @@ const projectSkill = inventory.skills.find((skill) => skill.path === real(projec
 if (!projectSkill || !projectSkill.project || projectSkill.project.path !== workspace) throw new Error('project skills must carry their project root')
 if (projectSkill.rootPath !== join(workspace, '.dsh', 'skills')) throw new Error('project skills must carry their scan root')
 if (typeof projectSkill.rootDisplayPath !== 'string' || projectSkill.rootDisplayPath.length === 0) throw new Error('skills must carry their display root')
+if (projectSkill.descriptionWordCount !== 3 || projectSkill.wordCount !== 8) {
+  throw new Error(`word counts must split the description and whole SKILL.md: ${JSON.stringify({
+    descriptionWordCount: projectSkill.descriptionWordCount,
+    wordCount: projectSkill.wordCount,
+  })}`)
+}
+if (countWords('用playwright在浏览器里打开页面') <= 1) {
+  throw new Error('Chinese text without spaces must still be segmented into words')
+}
+if (countWords('--- ... ---') !== 0) throw new Error('punctuation and symbols must not count as words')
+console.log('ok word counts use Chinese-aware segmentation')
 const userSkill = inventory.skills.find((skill) => skill.path === real(userFile))
 if (!userSkill || userSkill.project !== undefined) throw new Error('user-level skills must not carry a project root')
 

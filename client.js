@@ -72,6 +72,63 @@ window.__ModuleLoader__.load({
       return typeof skill.description === 'string' ? skill.description.trim() : ''
     }
 
+    // Word counts arrive from the host: `wordCount` covers the whole SKILL.md
+    // (frontmatter included), `descriptionWordCount` the trimmed description.
+    // Thresholds only choose the chip colour; a skill the model cannot see
+    // always greys its description count regardless of length.
+    const WORD_THRESHOLDS = Object.freeze({
+      description: Object.freeze({ orange: 70, red: 100 }),
+      file: Object.freeze({ orange: 1000, red: 2000 }),
+    })
+
+    function formatCount(value) {
+      return value.toLocaleString('en-US')
+    }
+
+    function countTextOf(value) {
+      return typeof value === 'number' && Number.isFinite(value) ? formatCount(value) : undefined
+    }
+
+    function countToneOf(count, thresholds) {
+      if (typeof count !== 'number' || !Number.isFinite(count)) return ''
+      if (count > thresholds.red) return 'is-red'
+      if (count > thresholds.orange) return 'is-orange'
+      return ''
+    }
+
+    function descriptionToneOf(skill) {
+      if (skill.modelInvocable === false) return 'is-muted'
+      return countToneOf(skill.descriptionWordCount, WORD_THRESHOLDS.description)
+    }
+
+    function thresholdText(template, thresholds) {
+      return template
+        .replace('{orange}', formatCount(thresholds.orange))
+        .replace('{red}', formatCount(thresholds.red))
+    }
+
+    function countChips(t, skill) {
+      const descriptionCount = countTextOf(skill.descriptionWordCount)
+      const fileCount = countTextOf(skill.wordCount)
+      if (descriptionCount === undefined || fileCount === undefined) return null
+      const descriptionTone = descriptionToneOf(skill)
+      const fileTone = countToneOf(skill.wordCount, WORD_THRESHOLDS.file)
+      const descriptionHidden = skill.modelInvocable === false
+      const descriptionTitle = thresholdText(t('descriptionWordCountTip'), WORD_THRESHOLDS.description)
+        + (descriptionHidden ? ` · ${t('descriptionWordCountHiddenTip')}` : '')
+      return h('span', { className: 'dsc-skill-counts' },
+        h('span', {
+          className: `dsc-count-chip${descriptionTone ? ` ${descriptionTone}` : ''}`,
+          title: descriptionTitle,
+        }, `${t('descriptionWordsLabel')} ${descriptionCount} ${t('wordsUnit')}`),
+        h('span', { className: 'dsc-count-sep' }, '·'),
+        h('span', {
+          className: `dsc-count-chip${fileTone ? ` ${fileTone}` : ''}`,
+          title: thresholdText(t('fileWordCountTip'), WORD_THRESHOLDS.file),
+        }, `${t('skillWordsLabel')} `, h('b', null, fileCount), ` ${t('wordsUnit')}`),
+      )
+    }
+
     // A skill the `skills` CLI installed carries the repository it came from.
     // Only registered skills have one: a hand-copied skill has no lock entry.
     function registryOf(skill) {
@@ -208,6 +265,12 @@ window.__ModuleLoader__.load({
       searchPlaceholder: '搜索技能名或描述',
       clearSearch: '清空搜索',
       searchMatches: '找到',
+      descriptionWordsLabel: '描述',
+      skillWordsLabel: 'SKILL.md',
+      wordsUnit: '词',
+      descriptionWordCountTip: 'description 词数（>{orange} 橙，>{red} 红）',
+      fileWordCountTip: 'SKILL.md 全文词数（含 frontmatter 与正文，>{orange} 橙，>{red} 红）',
+      descriptionWordCountHiddenTip: '模型不可见，描述词数置灰',
       noMatch: '没有匹配的技能',
       noMatchHint: '换个关键词，或清空搜索查看全部技能。',
       stateModel: '模型可见',
@@ -307,6 +370,12 @@ window.__ModuleLoader__.load({
       searchPlaceholder: 'Search name or description',
       clearSearch: 'Clear search',
       searchMatches: 'Showing',
+      descriptionWordsLabel: 'Description',
+      skillWordsLabel: 'SKILL.md',
+      wordsUnit: 'words',
+      descriptionWordCountTip: 'Description word count (>{orange} orange, >{red} red)',
+      fileWordCountTip: 'SKILL.md word count including frontmatter (>{orange} orange, >{red} red)',
+      descriptionWordCountHiddenTip: 'Model cannot see this skill; description count is greyed out',
       noMatch: 'No matching skills',
       noMatchHint: 'Try another keyword, or clear the search to see every skill.',
       stateModel: 'Model-visible',
@@ -661,6 +730,61 @@ window.__ModuleLoader__.load({
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
+.dsc-skill-meta {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+  margin-top: 1px;
+}
+.dsc-skill-meta .dsc-skill-path { flex: 1; min-width: 0; }
+.dsc-skill-counts {
+  flex: none;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  white-space: nowrap;
+}
+.dsc-count-sep { color: var(--dsw-alias-label-caption); }
+.dsc-count-chip {
+  --dsc-count-tone: var(--dsw-alias-label-tertiary);
+  --dsc-count-strong: var(--dsw-alias-label-primary);
+  --dsc-count-bg: var(--dsw-alias-bg-module-platform);
+  --dsc-count-border: transparent;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 3px;
+  padding: 1px 7px;
+  border: 0.5px solid var(--dsc-count-border);
+  border-radius: 999px;
+  background: var(--dsc-count-bg);
+  color: var(--dsc-count-tone);
+  font-size: 11px;
+  line-height: 17px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.dsc-count-chip b { font-weight: 600; color: var(--dsc-count-strong); }
+.dsc-count-chip.is-orange {
+  --dsc-count-tone: var(--dsw-alias-state-warn-primary);
+  --dsc-count-strong: var(--dsw-alias-state-warn-primary);
+  --dsc-count-bg: var(--dsw-alias-state-warn-tertiary);
+  --dsc-count-border: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 40%, transparent);
+}
+.dsc-count-chip.is-red {
+  --dsc-count-tone: var(--dsw-alias-state-error-primary);
+  --dsc-count-strong: var(--dsw-alias-state-error-primary);
+  --dsc-count-bg: color-mix(in srgb, var(--dsw-alias-state-error-primary) 10%, transparent);
+  --dsc-count-border: color-mix(in srgb, var(--dsw-alias-state-error-primary) 32%, transparent);
+}
+.dsc-count-chip.is-muted {
+  --dsc-count-tone: var(--dsw-alias-label-caption);
+  --dsc-count-strong: var(--dsw-alias-label-tertiary);
+  --dsc-count-bg: color-mix(in srgb, var(--dsw-alias-bg-module-platform) 55%, transparent);
+  --dsc-count-border: transparent;
+  opacity: 0.65;
+}
 .dsc-skill-path {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -798,6 +922,9 @@ window.__ModuleLoader__.load({
 @media (max-width: 640px) {
   .dsc-content { padding-inline: 16px; }
   .dsc-row { grid-template-columns: minmax(0, 1fr) 72px 72px; }
+  .dsc-skill-meta { flex-wrap: wrap; row-gap: 2px; }
+  .dsc-skill-meta .dsc-skill-path { flex: 1 1 100%; }
+  .dsc-skill-counts { flex-wrap: wrap; white-space: normal; }
   .dsc-actions { width: 100%; }
   .dsc-search { flex: 1 1 100%; }
   .dsc-search-input { width: 100%; }
@@ -1477,7 +1604,10 @@ window.__ModuleLoader__.load({
                       description
                         ? h('p', { className: 'dsc-skill-desc', title: description }, highlightText(description, tokens))
                         : null,
-                      h('code', { className: 'dsc-skill-path', title: skill.path }, displaySkillPath(skill, group.project)),
+                      h('div', { className: 'dsc-skill-meta' },
+                        h('code', { className: 'dsc-skill-path', title: skill.path }, displaySkillPath(skill, group.project)),
+                        countChips(t, skill),
+                      ),
                     ),
                     h('div', { className: 'dsc-toggle' }, h(Toggle, {
                       checked: skill.modelInvocable !== false,

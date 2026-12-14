@@ -20,7 +20,7 @@
    - 旧键 `disableModelInvocation` / `modelInvocable` / `userInvocable` 直接让整条技能失效；
    - `disable-model-invocation` / `user-invocable` 接受布尔、数字 `1/0`、字符串 `true/yes/on/false/no/off/1/0`（大小写不敏感），其它值整条丢弃（不是"默认允许"）；
    - 失败的条目不会静默消失，会进 `warnings`（页面上只显示一条通用横幅，文案是 `warnRefresh`）。
-4. **合并**：按 `normalizePath(path)` 去重并合并 workspaces；同名冲突按根 rank 标 `shadowed`（字段没进 UI，只有 warning）。项目根由 `collectRoots()` 附上 `project: { path, titles }`（`nearestProjectRoot()` 解析出的仓库根，标题来自注册工作区），技能继承同一个对象。
+4. **合并**：按 `normalizePath(path)` 去重并合并 workspaces；同名冲突按根 rank 标 `shadowed`（字段没进 UI，只有 warning）。项目根由 `collectRoots()` 附上 `project: { path, titles }`（`nearestProjectRoot()` 解析出的仓库根，标题来自注册工作区），技能继承同一个对象。`discover()` 在删掉正文载体 `__text` 之前算出 `wordCount` 与 `descriptionWordCount`（用 `Intl.Segmenter('zh', { granularity: 'word' })` 的 `isWordLike` 片段计数，前者含 frontmatter，标点不计），页面只读这两个数。
 
    改分组相关代码时只需要记住这几条约束（显示规则本身见 README）：
    - 客户端按 `skill.group.key` 分组：同一仓库的 `project-dsh` / `project-agents` 共用一个 `project:<realpath>` key，不同仓库不混；来源组用 `source:<displaySource>`，归档根因此进 `bundled` 组；

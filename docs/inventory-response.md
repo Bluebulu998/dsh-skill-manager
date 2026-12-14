@@ -9,7 +9,8 @@
               "group": { "kind": "source", "key": "source:user-dsh", "source": "user-dsh" },
               "workspaces": [{ "cwd": "...", "title": "..." }],
               "project": { "path": "D:\\repo", "titles": ["..."] } }],
-  "skills": [{ "name": "...", "description": "...", "path": "...", "rootPath": "...", "rootDisplayPath": "~/.dsh/skills", "source": "...", "provider": "filesystem",
+  "skills": [{ "name": "...", "description": "...", "wordCount": 1240, "descriptionWordCount": 18,
+               "path": "...", "rootPath": "...", "rootDisplayPath": "~/.dsh/skills", "source": "...", "provider": "filesystem",
                "displaySource": "user-dsh", "displayRank": 10, "readOnly": false,
                "group": { "kind": "source", "key": "source:user-dsh", "source": "user-dsh" },
                "modelInvocable": true, "userInvocable": true, "workspaces": [], "workspaceTitles": [],
@@ -32,6 +33,7 @@
   - `readOnly`：路径在 `app.asar` 内时为 `true`；行开关和组头「打开文件夹」都以它为准。
   - `group`：`{ kind: 'source', key, source }` 或 `{ kind: 'project', key, path, titles }`；同一仓库的 `project-dsh` / `project-agents` 共用一个 `key`。
 - `skills[].path`：非归档路径是 realpath，归档路径保留 `.asar` 段。
+- `skills[].wordCount` / `descriptionWordCount`：整个 `SKILL.md`（含 frontmatter）和去掉首尾空白后的 `description` 的词数，用 `Intl.Segmenter('zh', { granularity: 'word' })` 的 `isWordLike` 片段计数（中英文统一按词、标点不计）；页面用它渲染词数徽标并按阈值变色。
 - `skills[].rootPath`：写入沙箱和「打开文件夹」按钮用；`rootDisplayPath` 只用于显示。
 - `skills[].references` / `referencedBy`：引用图的两侧；`archive: true` 的引用不算断链。
 - `skills[].shadowed`：同名覆盖标记，只进 `warnings`，页面不渲染。

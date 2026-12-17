@@ -26,7 +26,7 @@ DSH Desktop 的本地 Bundle：左侧栏「技能管理」页，列出本地技�
 2. **`rank` 与 `displayRank` 是两件事。** 前者是同名遮蔽优先级，后者是页面顺序（全局在前、项目在后）。新增来源时两者都要给。
 3. **归档只读按路径判断，不按 `source`。** 预设把随包技能挂成 `custom`；只查 `source === 'bundled'` 会把写入送进 `app.asar`。
 4. **上游复核必须先 git 后 API。** 无 token 时 REST 每小时 60 次，一轮全量就打光；`lib/upstream.js` 的 token 条件是刻意收窄的，别放宽。
-5. **CLI 的「有更新」对内容哈希条目不可信。** 64-hex 与上游 tree SHA 永不相等；复核不出来的保留并标 `unverified`，不能藏。
+5. **CLI 的「有更新」对内容哈希条目不可信。** 64-hex 与上游 tree SHA 永不相等；复核不出来的保留并标 `unverified`，不能藏。检查默认也不问 CLI：`directVerdicts()` 先让源回答（每个源一次 `ls-remote`，必要时浅 fetch 比目录 tree SHA），只有读不出源或探测 `unknown` 时才退回 CLI。别把 `npx skills check` 放回主路径：它给每个源各 clone 一遍，实测 28 s 对 7 s；按源并发跑更慢（8 个进程互相抢网络）。
 6. **更新是整目录重装。** 除两个调用开关外，本地改动只存在于备份目录；备份不是可选步骤。
 7. **打开目录要可见窗口加文件 URI 编码。** Explorer 按逗号/等号拆参数；`windowsHide: true` 属于 CLI 子进程，不要抄到 reveal。
 8. **前端只渲染宿主分类。** `displaySource` / `displayRank` / `readOnly` / `group` 由宿主算一次；页面不要再推导来源、归档或扫描根。

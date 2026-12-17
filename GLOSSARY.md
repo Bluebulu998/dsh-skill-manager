@@ -50,12 +50,6 @@ provider 给扫描根的标签：`user-dsh`、`user-agents`、`custom`、`bundle
 
 宿主把它分类为 `displaySource: 'bundled'` 且 `readOnly: true`，页面只读这两个字段，不再自己匹配 `.asar`。
 
-## 引用图（reference graph）
-
-从模型可调用技能正文里的技能文件路径，指向目标的边。目标不存在且不在归档内时记为断链。
-
-禁用模型调用的技能正文不构成引用证据。
-
 ## inventory 索引（inventory index）
 
 服务端最近一次全量扫描的快照，按规范化路径索引技能、扫描根和项目根。页面加载 / 刷新时重建；切换开关与打开文件夹只查它，不重扫。

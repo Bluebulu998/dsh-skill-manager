@@ -1,6 +1,6 @@
 # 数据流（inventory → 页面 → 写入）
 
-`AGENTS.md` §4 的展开版。改扫描、解析、写入、引用图或打开目录之前读对应那一节。
+`AGENTS.md` §4 的展开版。改扫描、解析、写入或打开目录之前读对应那一节。
 
 1. **根**：`providerConfigs()` 读 `ctx.configEditor.configuration()`。
    - 直接挂载的 `dsh-skill-filesystem` 行：用合并后的 config。
@@ -20,7 +20,7 @@
    - 旧键 `disableModelInvocation` / `modelInvocable` / `userInvocable` 直接让整条技能失效；
    - `disable-model-invocation` / `user-invocable` 接受布尔、数字 `1/0`、字符串 `true/yes/on/false/no/off/1/0`（大小写不敏感），其它值整条丢弃（不是"默认允许"）；
    - 失败的条目不会静默消失，会进 `warnings`（页面上只显示一条通用横幅，文案是 `warnRefresh`）。
-4. **合并**：按 `normalizePath(path)` 去重并合并 workspaces；同名冲突按根 rank 标 `shadowed`（字段没进 UI，只有 warning）。项目根由 `collectRoots()` 附上 `project: { path, titles }`（`nearestProjectRoot()` 解析出的仓库根，标题来自注册工作区），技能继承同一个对象。`discover()` 在删掉正文载体 `__text` 之前算出 `wordCount` 与 `descriptionWordCount`（用 `Intl.Segmenter('zh', { granularity: 'word' })` 的 `isWordLike` 片段计数，前者含 frontmatter，标点不计），页面只读这两个数。
+4. **合并**：按 `normalizePath(path)` 去重并合并 workspaces；同名冲突按根 rank 标 `shadowed`（字段没进 UI，只有 warning）。项目根由 `collectRoots()` 附上 `project: { path, titles }`（`nearestProjectRoot()` 解析出的仓库根，标题来自注册工作区），技能继承同一个对象。`readSkillFile()` 在解析后立刻算出 `wordCount`，正文随即丢弃；`discover()` 再算出 `descriptionWordCount`（用 `Intl.Segmenter('zh', { granularity: 'word' })` 的 `isWordLike` 片段计数，前者含 frontmatter，标点不计），页面只读这两个数。
 
    改分组相关代码时只需要记住这几条约束（显示规则本身见 README）：
    - 客户端按 `skill.group.key` 分组：同一仓库的 `project-dsh` / `project-agents` 共用一个 `project:<realpath>` key，不同仓库不混；来源组用 `source:<displaySource>`，归档根因此进 `bundled` 组；
@@ -35,11 +35,7 @@
    - 有 `fs.writeText` 时用 `replaceIfVersion` + `workspace-write` 沙箱，`writableRoot` 取 inventory 的 `skill.rootPath`；围栏按 **realpath 之后**的目标判范围，扫描根若只是目录联接（`~/.agents/skills/<name>` 指向别的盘）就不算包含，`skill.rootPath` 不含真实目标时改用该文件所在目录（`dirname`，已 canonical）。provider version 拿不到（`stat` 抛错、返回 `undefined` 或没有 `version`）一律返回 `409 stale_unverifiable`，**绝不无守卫覆盖**。没有 `fs` 服务（或服务不能写）时走 Node 原子写：同目录 `.SKILL.md.dsh-skill-manager-<pid>-<ts>.tmp`，`renameSync` 前再比一次 `mtimeNs:size`，失败无条件删临时文件。
    - 改写由 `lib/frontmatter.js` 负责：先按行原位改，保留注释（含被改键行尾的注释）/CRLF/正文；用 `parseSkill` 校验；不一致（flow 映射、锚点等）再对原始文本做 YAML Document 重写。改写后回读并用 `parseSkill` 确认，`refreshed` 反映真实结果。
    - 成功后**无条件**发 `fs/observed`（`{kind:'present', version?}`，name `edit`）：writer 没回 version 时会再 `stat` 一次，仍拿不到就只发 `{kind:'present'}`——保存后立即生效不能依赖 writer 的返回值。没有 `fs` 服务时用 `{displayPath, targetKey}` 路径替身，因为监听方只读 `displayPath`。
-6. **引用图**：`scanRouteReferences()` 从每个 `modelInvocable !== false` 的正文里抽技能文件路径——只认 `.dsh`/`.agents` 下的 `skills` 根，以及安装包内的 `app.asar/dsh/skills`（两种根形态对应正则里的两条交替）。`existsSync` 判存续，`app.asar` 内的路径只标 `archive: true` 不算断链（Node 看不见归档内部）。反向索引给每个技能填 `referencedBy`，断链汇总成一条 warning。
-   - 正文是**临时载体**：`discover()` 用 `__text` 收一次，扫完立即 `delete`，响应里不能出现正文。
-   - **disabled 技能的正文不算证据**（`modelInvocable === false` 直接跳过）：模型发现不了的路由不构成路由；用户点名调用属于例外场景，不值得为它建图。
-   - 引用图只覆盖技能正文里的路径，`design-library/INDEX.md` 这类**库外索引文件的路径不算**——那需要另一个 lint。
-7. **打开目录**：`POST /reveal` 只接受两种目标——当前扫描根本身，或某个项目根（`roots[].project.path`，即项目分组按钮打开的位置）；路径先 `normalizePath()` 比对，再 `statDirectory()` 判存在，`.asar` 路径直接 422 → `openFolder()`。
+6. **打开目录**：`POST /reveal` 只接受两种目标——当前扫描根本身，或某个项目根（`roots[].project.path`，即项目分组按钮打开的位置）；路径先 `normalizePath()` 比对，再 `statDirectory()` 判存在，`.asar` 路径直接 422 → `openFolder()`。
 
 ## inventory 索引（查询接缝）
 
@@ -51,7 +47,7 @@
 - `POST /invocation` / `POST /reveal` 不再调用 `discover()`。写入成功后也不需要重建：条目的路径和 `rootPath` 没变，文件内容由 `lib/skill-file.js` 重新读取并用版本守卫校验。
 - `apply()` 订阅 `fs/observed`：其它 surface 的变更调用 `invalidate()`，下一次查询重建。本插件 writer 发出的 `{ name: 'edit' }` 事件会跳过，否则每次开关后的下一次点击都会重扫。
 
-## 8. 检查更新（skills CLI）
+## 7. 检查更新（skills CLI）
 
 `POST /updates/check` 与 `POST /updates/apply` 由 `lib/skill-updates.js` 承担：
 

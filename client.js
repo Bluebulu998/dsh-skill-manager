@@ -255,9 +255,6 @@ window.__ModuleLoader__.load({
       opening: '打开中…',
       editHint: '勾选即改写文件；取消勾选会移除对应的限制字段。',
       archiveHint: '位于安装包内，只读',
-      refRouter: '路由',
-      refLeaf: '被引用',
-      refBroken: '断链',
       visibilityAll: '全部',
       visibilityModel: '模型可见',
       visibilityUser: '仅用户',
@@ -360,9 +357,6 @@ window.__ModuleLoader__.load({
       opening: 'Opening…',
       editHint: 'Ticking rewrites the file; clearing removes the corresponding restriction key.',
       archiveHint: 'Inside the install archive; read-only',
-      refRouter: 'Router',
-      refLeaf: 'Referenced',
-      refBroken: 'Broken',
       visibilityAll: 'All',
       visibilityModel: 'Model-visible',
       visibilityUser: 'User only',
@@ -610,10 +604,6 @@ window.__ModuleLoader__.load({
   font-size: 11px;
   line-height: 16px;
   white-space: nowrap;
-}
-.dsc-tag-bad {
-  color: var(--dsw-alias-state-error-primary);
-  border: 0.5px solid currentColor;
 }
 .dsc-tag-state {
   background: var(--dsw-alias-bg-module-platform);
@@ -1568,11 +1558,6 @@ window.__ModuleLoader__.load({
                 ),
                 group.skills.map((skill) => {
                   const archived = skill.readOnly === true
-                  // The reference graph, computed by the host: how many leaves this
-                  // body points at, how many of those are gone, and who points here.
-                  const references = Array.isArray(skill.references) ? skill.references : []
-                  const brokenLinks = references.filter((ref) => ref.exists === false && ref.archive !== true).length
-                  const referencedBy = Array.isArray(skill.referencedBy) ? skill.referencedBy : []
                   const description = descriptionTextOf(skill)
                   const registry = registryOf(skill)
                   return h('div', { key: skill.path, className: 'dsc-row', role: 'row' },
@@ -1588,15 +1573,6 @@ window.__ModuleLoader__.load({
                         h('span', {
                           className: `dsc-tag dsc-tag-state is-${policyStateOf(skill)}`,
                         }, t(`state${policyStateOf(skill) === 'model' ? 'Model' : policyStateOf(skill) === 'user' ? 'User' : 'Off'}`)),
-                        references.length > 0
-                          ? h('span', { className: 'dsc-tag', title: references.map((ref) => ref.path).join('\n') }, `${t('refRouter')} · ${references.length}`)
-                          : null,
-                        brokenLinks > 0
-                          ? h('span', { className: 'dsc-tag dsc-tag-bad' }, `${t('refBroken')} · ${brokenLinks}`)
-                          : null,
-                        referencedBy.length > 0
-                          ? h('span', { className: 'dsc-tag', title: referencedBy.join('\n') }, `${t('refLeaf')} · ${referencedBy.length}`)
-                          : null,
                         archived
                           ? h('span', { className: 'dsc-readonly' }, t('archiveHint'))
                           : null,

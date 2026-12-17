@@ -143,7 +143,7 @@ reveal 改回隐藏窗口、CLI 改回管道、去掉 API token 条件、宿主�
 
 - `GLOSSARY.md`（~687 tok）：定义 `source` 与 `registry`、`rank` 与 `displayRank` 的区别。
   这是命名纪律，代码无法表达"不要把它叫权限"。它的 source 列表已由检查钉住。
-- `docs/data-flow.md`（~2080 tok）：按需阅读的架构顺序（根→扫描→解析→合并→写→引用图→打开目录）。
+- `docs/data-flow.md`（~2080 tok）：按需阅读的架构顺序（根→扫描→解析→合并→写→打开目录）。
   其中的常量、路径、错误码、锁文件位置都已被审计核对；剩下的价值是**顺序与理由**。
 - `docs/inventory-response.md`（~545 tok）：示例本身就是契约测试的输入，字段说明只在示例之外补充语义。
 - `docs/packaging.md` / `docs/install-relations.md`：前者对应 `pack.mjs` 的检查，

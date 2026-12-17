@@ -203,7 +203,12 @@ assert.equal(report.total, 2, 'only names a scope tracks count towards the total
 assert.deepEqual(report.scopes[0].updates, ['architect', 'checkup'])
 assert.deepEqual(report.scopes[1].updates, [], 'a name the lock does not track is dropped')
 assert.deepEqual(versionCalls[0], ['-y', 'skills@latest', '--version'])
-assert.ok(versionCalls[1].includes('-g') && versionCalls[2].includes('-p'), 'each scope gets its own flag')
+assert.equal(versionCalls.filter((args) => args.includes('--version')).length, 1,
+  'the version is asked for once even though both scopes need it')
+const checkCalls = versionCalls.filter((args) => args.includes('check')).map((args) => args.join(' '))
+assert.equal(checkCalls.length, 2, 'each scope gets its own check')
+assert.ok(checkCalls.some((line) => line.endsWith(' -g')), 'the global scope checks globally')
+assert.ok(checkCalls.some((line) => line.endsWith(' -p')), 'the project scope checks in its repository')
 
 const unavailable = createSkillUpdates({
   runCli: async () => ({ ok: false, code: 'cli_unavailable', output: '', message: 'ENOENT' }),
@@ -326,23 +331,86 @@ const verifyRunner = async (args) => {
   return { ok: true, code: 1, output: flaggedOutput }
 }
 
+// The direct path: every tracked skill can be looked up, so the CLI is not
+// started at all and the answers come from the sources.
+const cliCalls = []
+const noCliRunner = async (args) => {
+  cliCalls.push(args)
+  throw new Error('the CLI must not run when every source answers')
+}
 const probed = []
-const verifyService = createSkillUpdates({
-  runCli: verifyRunner,
+const directService = createSkillUpdates({
+  runCli: noCliRunner,
   editor: recordingEditor(),
   backupRoot: join(root, 'backups'),
-  probeUpstream: async ({ name, entry }) => {
-    probed.push({ name, entry })
+  probeUpstream: async ({ name }) => {
+    probed.push(name)
+    return { status: name === 'team' ? 'changed' : 'unchanged' }
+  },
+})
+const directReport = await directService.check(verifyScopes)
+assert.equal(cliCalls.length, 0, 'a check whose sources answer never starts the CLI')
+assert.deepEqual([...probed].sort(), ['architect', 'team'],
+  'every tracked skill is compared, not only the ones the CLI would have flagged')
+assert.deepEqual(directReport.scopes[0].updates, ['team'],
+  'a skill whose upstream did not change is not reported as an update')
+assert.equal(directReport.total, 1, 'the total counts the changed skills only')
+assert.deepEqual(directReport.scopes[0].unverified, [], 'a decided lookup leaves nothing unverified')
+assert.deepEqual(directReport.scopes[0].newSkills, [], 'the direct path asks the CLI for no new-skill hints')
+assert.equal(directReport.cli.available, undefined, 'the direct path does not probe the CLI')
+console.log('ok the sources answer the check without starting the CLI')
+
+// A scope with a skill whose source cannot be looked up falls back to the CLI.
+const mixedHome = join(root, 'mixed-home')
+const mixedAgents = join(mixedHome, '.agents')
+mkdirSync(join(mixedAgents, 'skills'), { recursive: true })
+writeFileSync(globalLockPath({ env: {}, home: mixedHome }), JSON.stringify({
+  skills: {
+    architect: githubEntry({ hash: 'a'.repeat(64), commit: '1'.repeat(40), skillPath: 'skills/architect/SKILL.md' }),
+    // No skillPath, so no folder can be compared upstream: only the CLI can
+    // say whether this one moved.
+    local: { sourceType: 'github', source: 'owner/repo', commit: '3'.repeat(40) },
+  },
+}), 'utf8')
+const mixedScopes = collectScopes({ projects: [], agentsHome: mixedAgents, env: {}, home: mixedHome })
+const mixedProbed = []
+const mixedService = createSkillUpdates({
+  runCli: async (args) => {
+    if (args.includes('--version')) return { ok: true, code: 0, output: '1.10.1\n' }
+    return {
+      ok: true,
+      code: 1,
+      output: '\u2191 architect has an update\r\n\u2191 local has an update\r\n',
+    }
+  },
+  editor: recordingEditor(),
+  backupRoot: join(root, 'backups'),
+  probeUpstream: async ({ name }) => {
+    mixedProbed.push(name)
     return { status: 'unchanged' }
   },
 })
-const verifyReport = await verifyService.check(verifyScopes)
-assert.deepEqual(verifyReport.scopes[0].updates, ['team'],
-  'a skill whose upstream did not change is not reported as an update')
-assert.equal(verifyReport.total, 1, 'the total counts the verified updates only')
-assert.deepEqual(probed.map((call) => call.name), ['architect'],
-  'only the entry whose stored hash cannot be compared to a tree SHA is looked up upstream')
-console.log('ok a flagged skill whose upstream did not change is dropped')
+const mixedReport = await mixedService.check(mixedScopes)
+assert.deepEqual(mixedProbed, ['architect'], 'only the skill whose folder is known is looked up')
+assert.deepEqual(mixedReport.scopes[0].updates, ['local'],
+  'a skill no source can answer for keeps the CLI verdict; a stale content-hash flag is dropped')
+assert.equal(mixedReport.cli.available, true, 'the fallback reports the CLI it used')
+console.log('ok a skill whose source cannot be looked up is decided by the CLI')
+
+// A lookup that cannot decide hands the scope back to the CLI and marks the
+// skill as unverified instead of hiding it.
+const unknownService = createSkillUpdates({
+  runCli: verifyRunner,
+  editor: recordingEditor(),
+  backupRoot: join(root, 'backups'),
+  probeUpstream: async () => ({ status: 'unknown' }),
+})
+const unknownReport = await unknownService.check(verifyScopes)
+assert.deepEqual(unknownReport.scopes[0].updates, ['architect', 'team'],
+  'an undecided lookup keeps the skill on the list')
+assert.deepEqual(unknownReport.scopes[0].unverified, ['architect'],
+  'the skill that could not be decided is marked as unverified')
+console.log('ok a skill that could not be checked stays on the list and is marked')
 
 const changedService = createSkillUpdates({
   runCli: verifyRunner,
@@ -366,8 +434,8 @@ const failingReport = await failingService.check(verifyScopes)
 assert.deepEqual(failingReport.scopes[0].updates, ['architect', 'team'],
   'a lookup that failed keeps the skill on the list')
 assert.deepEqual(failingReport.scopes[0].unverified, ['architect'],
-  'the skill that could not be decided is marked as unverified')
-console.log('ok a skill that could not be checked stays on the list and is marked')
+  'a lookup that threw is marked as unverified')
+console.log('ok a lookup that throws is treated as undecided')
 
 /* -------------------------------------------------------------------------- */
 /* upstream lookup: the REST fallback                                          */
@@ -576,6 +644,27 @@ await sharedProbe({ entry: gitEntry({ skillPath: 'skills/author/SKILL.md' }) })
 assert.equal(sharedGit.count((call) => call.args[0] === 'ls-remote'), 1, 'the commit of a source is asked for once')
 assert.equal(sharedGit.count((call) => call.args.includes('fetch')), 1, 'the commits of a source are fetched once')
 console.log('ok a second skill from the same source reuses the head and the working copy')
+
+// Two skills of one source asked at the same time must still share the work:
+// the check asks sources in parallel, and a second fetch into the same working
+// copy would collide with git's own locks.
+const parallelGit = fakeGit({
+  head: movedSha,
+  trees: {
+    [installedSha]: { 'skills/architect': treeA, 'skills/author': treeC },
+    [movedSha]: { 'skills/architect': treeB, 'skills/author': treeC },
+  },
+})
+const parallelProbe = createGitProbe({ runGit: parallelGit.runGit, tempDir: gitTemp })
+const [parallelFirst, parallelSecond] = await Promise.all([
+  parallelProbe({ entry: gitEntry() }),
+  parallelProbe({ entry: gitEntry({ skillPath: 'skills/author/SKILL.md' }) }),
+])
+assert.equal(parallelFirst.status, 'changed')
+assert.equal(parallelSecond.status, 'unchanged')
+assert.equal(parallelGit.count((call) => call.args[0] === 'ls-remote'), 1, 'concurrent skills of one source share the head')
+assert.equal(parallelGit.count((call) => call.args.includes('fetch')), 1, 'concurrent skills of one source share the fetch')
+console.log('ok concurrent skills of one source share the head and the fetch')
 
 const rootFolderGit = fakeGit({
   head: movedSha,

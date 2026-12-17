@@ -490,7 +490,7 @@ function fakeGit({ head = installedSha, trees = {}, failure } = {}) {
     }
     if (command[0] === 'rev-parse') {
       const expression = command[command.length - 1]
-      const match = /^([0-9a-f]{40})(?:\^\{tree\}|:(.*))$/.exec(expression)
+      const match = /^([0-9a-f]{40})(?:\^\{tree}|:(.*))$/.exec(expression)
       const tree = trees[match?.[1]]?.[match?.[2] ?? '']
       if (tree === undefined) return { ok: false, code: 128, stdout: '', stderr: 'fatal: path does not exist' }
       return { ok: true, code: 0, stdout: `${tree}\n`, stderr: '' }

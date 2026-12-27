@@ -2,6 +2,7 @@
 name: dsh-plugin-playwright
 description: Test any DSH / DeepSeek Harness plugin's UI in a real browser with playwright-cli. Use when visually verifying a plugin page, checking responsive layout or theme, reproducing a rendering bug, or when the user says "用 playwright-cli 测插件", "看板截图", "测插件页面", or asks to test a DSH plugin page.
 argument-hint: "Plugin directory, and what to verify (visual, range, responsive, empty state…)"
+disable-model-invocation: true
 ---
 
 # Testing a DSH plugin with playwright-cli

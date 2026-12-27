@@ -51,4 +51,4 @@ npm test
 
 自检用 Node.js 18 以上跑（这不是插件自身的运行要求，DSH 版运行时不依赖它）。
 
-要求 **DSH Desktop 0.2.2-rc.5 或更新版本**（`package.json` 的 `engines.dsh` 会校验）：插件通过 `connection.fetch` 注册 `/api` 路由，并读取 `configEditor` 的当前组合，旧版本没有这些接口。页面依赖 Harness 的 Web 端连接，纯 headless 环境看不到这个入口。
+要求 **DSH Desktop 0.4.0-rc.1 或更新版本**（`package.json` 的 `engines.dsh` 会校验）：插件通过 `connection.fetch` 注册 `/api` 路由，读取 `configEditor` 的当前组合，并从每个工作区默认环境的主目录解析项目根，旧版本没有这些接口。页面依赖 Harness 的 Web 端连接，纯 headless 环境看不到这个入口。

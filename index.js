@@ -162,7 +162,8 @@ export function providerConfigs(scope) {
   try {
     if (editor && typeof editor.configuration === 'function') {
       for (const row of editor.configuration()) {
-        const rowName = typeof row?.entry?.name === 'string' ? row.entry.name : ''
+        const options = row?.entry?.options
+        const rowName = typeof options?.name === 'string' ? options.name : ''
         const merged = { ...(row?.inherited ?? {}), ...(row?.override ?? {}) }
         if (rowName.includes('dsh-skill-filesystem')) {
           push(merged)
@@ -170,7 +171,7 @@ export function providerConfigs(scope) {
         }
         const children = Array.isArray(merged.plugins)
           ? merged.plugins
-          : Array.isArray(row?.entry?.config?.plugins) ? row.entry.config.plugins : undefined
+          : Array.isArray(options?.config?.plugins) ? options.config.plugins : undefined
         if (!children) continue
         for (const child of children) {
           const childName = typeof child?.name === 'string' ? child.name : ''
@@ -252,12 +253,26 @@ function packagedPresetSkillsDir() {
 function listWorkspaces(scope) {
   const registry = scope.get('workspaceRegistry')
   if (!registry || typeof registry.list !== 'function') return []
+  const environments = registry.environments
   try {
-    return registry.list().map((workspace) => ({
-      id: String(workspace.id ?? ''),
-      path: typeof workspace.path === 'string' ? workspace.path : '',
-      title: typeof workspace.title === 'string' ? workspace.title : '',
-    })).filter((workspace) => workspace.path.length > 0)
+    const found = []
+    for (const workspace of registry.list()) {
+      let path = ''
+      try {
+        path = typeof environments?.mainDirectory === 'function'
+          ? environments.mainDirectory(workspace.defaultEnvironmentId)
+          : ''
+      } catch (error) {
+        scope.logger?.warn?.(`skill-manager: cannot resolve workspace directory: ${errorMessage(error)}`)
+      }
+      if (typeof path !== 'string' || path.length === 0) continue
+      found.push({
+        id: String(workspace.id ?? ''),
+        path,
+        title: typeof workspace.title === 'string' ? workspace.title : '',
+      })
+    }
+    return found
   } catch (error) {
     scope.logger?.warn?.(`skill-manager: cannot list workspaces: ${errorMessage(error)}`)
     return []

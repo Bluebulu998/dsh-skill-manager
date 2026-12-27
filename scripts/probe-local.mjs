@@ -30,7 +30,10 @@ const scope = {
       }
     }
     if (name === 'workspaceRegistry') {
-      return { list: () => [{ id: 'probe', path: workspace, title: workspace }] }
+      return {
+        list: () => [{ id: 'probe', defaultEnvironmentId: 'probe-env', title: workspace }],
+        environments: { mainDirectory: () => workspace },
+      }
     }
     return undefined
   },

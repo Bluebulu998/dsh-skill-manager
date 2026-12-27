@@ -45,7 +45,7 @@ let failed = false
 try {
   // Shape 1: the provider is a direct host row.
   const direct = providerConfigs(scopeWith([{
-    entry: { name: '@deepseek-ai/dsh-skill-filesystem', config: {} },
+    entry: { options: { name: '@deepseek-ai/dsh-skill-filesystem', config: {} } },
     inherited: { includeDefaultRoots: true, customSkillDirs: [customA] },
     override: {},
   }]))
@@ -58,7 +58,7 @@ try {
 
   // Shape 2: the provider is a child of the preset row, under config.plugins.
   const nested = providerConfigs(scopeWith([{
-    entry: { name: '@deepseek-ai/dsh-agent-preset', config: {} },
+    entry: { options: { name: '@deepseek-ai/dsh-agent-preset', config: {} } },
     inherited: {},
     override: {
       plugins: [{
@@ -74,7 +74,7 @@ try {
 
   // Shape 3: an unresolvable (`!!js`) custom entry is counted, not guessed.
   const computed = providerConfigs(scopeWith([{
-    entry: { name: '@deepseek-ai/dsh-skill-filesystem', config: {} },
+    entry: { options: { name: '@deepseek-ai/dsh-skill-filesystem', config: {} } },
     inherited: { customSkillDirs: [customA, { __js: 'computed()' }] },
     override: {},
   }]))
@@ -84,7 +84,7 @@ try {
 
   // dshHome comes from the config when present, then the environment, then home.
   const homed = providerConfigs(scopeWith([{
-    entry: { name: '@deepseek-ai/dsh-skill-filesystem', config: {} },
+    entry: { options: { name: '@deepseek-ai/dsh-skill-filesystem', config: {} } },
     inherited: { dshHome },
     override: {},
   }]))
@@ -92,7 +92,7 @@ try {
 
   process.env.DSH_HOME = join(root, 'env-home')
   const fromEnv = providerConfigs(scopeWith([{
-    entry: { name: '@deepseek-ai/dsh-skill-filesystem', config: {} },
+    entry: { options: { name: '@deepseek-ai/dsh-skill-filesystem', config: {} } },
     inherited: {},
     override: {},
   }]))

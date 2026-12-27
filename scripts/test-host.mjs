@@ -147,11 +147,16 @@ const scope = {
         },
       }
     }
-    if (name === 'workspaceRegistry') return { list: () => [{ id: 'w', path: workspace, title: 'Workspace' }] }
+    if (name === 'workspaceRegistry') {
+      return {
+        list: () => [{ id: 'w', defaultEnvironmentId: 'env-w', title: 'Workspace' }],
+        environments: { mainDirectory: (id) => (id === 'env-w' ? workspace : undefined) },
+      }
+    }
     if (name === 'configEditor') {
       return {
         configuration: () => [{
-          entry: { name: '@deepseek-ai/dsh-skill-filesystem', config: {} },
+          entry: { options: { name: '@deepseek-ai/dsh-skill-filesystem', config: {} } },
           inherited: { includeDefaultRoots: true, customSkillDirs: [archiveRoot] },
           override: {},
         }],

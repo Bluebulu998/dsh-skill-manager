@@ -166,7 +166,10 @@ const inventoryPayload = {
       workspaceTitles: [],
     },
   ],
-  warnings: [],
+  warnings: [
+    '2 个技能被更高优先级扫描根里的同名技能覆盖，改动它们不会影响模型看到的目录。',
+    'D:\\work\\.dsh\\skills\\broken.md：YAML frontmatter 无法解析。',
+  ],
 }
 
 const calls = []
@@ -329,6 +332,21 @@ if (!text.includes('demo-skill') || !text.includes('quiet-skill')) throw new Err
 if (text.includes('扫描根目录')) throw new Error('scan-root section should no longer be rendered')
 if (!text.includes('D:\\work')) throw new Error('project path missing from its group header')
 if (!text.includes('用户 · DSH')) throw new Error('source labels missing')
+
+// Warnings are shown verbatim under a warning banner. A shadowed-skill
+// warning does not mean the scan was incomplete, so the page must not replace
+// the host's sentence with a fixed "scan incomplete" claim.
+const warningBanner = find(tree, (node) => node.props && node.props.className === 'dsc-warnings')[0]
+if (!warningBanner || warningBanner.props.role !== 'status') throw new Error('warning banner missing')
+const warningItems = find(warningBanner, (node) => node.type === 'li').map(textOf)
+if (warningItems.length !== 2) throw new Error(`expected two warning entries, got ${JSON.stringify(warningItems)}`)
+if (!warningItems[0].includes('同名技能覆盖') || !warningItems[1].includes('broken.md')) {
+  throw new Error(`warning entries should be shown verbatim: ${JSON.stringify(warningItems)}`)
+}
+if (text.includes('扫描未完成') || text.includes('列表可能不完整')) {
+  throw new Error('the page must not claim the scan was incomplete for a shadow warning')
+}
+console.log('ok warnings are shown verbatim under a warning banner')
 
 // The provider keeps a block scalar's trailing newline; the page must not
 // render it, and the tooltip must match what the row shows.

@@ -296,7 +296,7 @@ window.__ModuleLoader__.load({
       groupProject: '项目',
       collapseGroup: '收起',
       expandGroup: '展开',
-      warnRefresh: '扫描未完成，列表可能不完整。',
+      warningsTitle: '扫描警告',
       'source.project-dsh': '项目 · DSH',
       'source.project-agents': '项目 · Agents',
       'source.custom': '自定义目录',
@@ -398,7 +398,7 @@ window.__ModuleLoader__.load({
       groupProject: 'Project',
       collapseGroup: 'Collapse',
       expandGroup: 'Expand',
-      warnRefresh: 'The scan was incomplete, so this list may be missing skills.',
+      warningsTitle: 'Scan warnings',
       'source.project-dsh': 'Project · DSH',
       'source.project-agents': 'Project · Agents',
       'source.custom': 'Custom directory',
@@ -544,6 +544,26 @@ window.__ModuleLoader__.load({
   font-size: 12px;
   line-height: 18px;
 }
+.dsc-warnings {
+  margin: 0 0 16px;
+  padding: 10px 14px;
+  border: 0.5px solid color-mix(in srgb, var(--dsw-alias-state-warn-primary) 40%, transparent);
+  border-radius: var(--dsw-radius-sm);
+  background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 8%, transparent);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
+}
+.dsc-warnings-title {
+  margin: 0 0 4px;
+  color: var(--dsw-alias-state-warn-primary);
+  font-weight: 500;
+}
+.dsc-warnings-list {
+  margin: 0;
+  padding-left: 18px;
+}
+.dsc-warnings-list li { overflow-wrap: anywhere; }
 .dsc-source-group { margin-bottom: 24px; }
 .dsc-group-head {
   display: flex;
@@ -1305,9 +1325,13 @@ window.__ModuleLoader__.load({
         return (updateReport.scopes ?? []).reduce((total, scope) => total + (scope.unverified ?? []).length, 0)
       }, [updateReport])
 
-      const warningText = data && Array.isArray(data.warnings) && data.warnings.length > 0
-        ? t('warnRefresh')
-        : null
+      // The host already writes one human-readable sentence per warning
+      // (shadowed skills, unparseable files, missing workspaces). Show them
+      // verbatim: a single fixed "scan incomplete" line misreports warnings
+      // that do not mean the list is missing entries.
+      const warnings = data && Array.isArray(data.warnings)
+        ? data.warnings.filter((entry) => typeof entry === 'string' && entry.length > 0)
+        : []
 
       if (status === 'loading') {
         return h('div', { className: 'dsc-page' },
@@ -1405,8 +1429,11 @@ window.__ModuleLoader__.load({
               )
               : null,
 
-            warningText !== null
-              ? h('p', { className: 'dsc-hint', role: 'status' }, warningText)
+            warnings.length > 0
+              ? h('div', { className: 'dsc-warnings', role: 'status' },
+                h('p', { className: 'dsc-warnings-title' }, t('warningsTitle')),
+                h('ul', { className: 'dsc-warnings-list' },
+                  warnings.map((warning, index) => h('li', { key: `${index}:${warning}` }, warning))))
               : null,
 
             updateError !== null

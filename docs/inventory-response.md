@@ -35,5 +35,5 @@
 - `skills[].rootPath`：写入沙箱和「打开文件夹」按钮用；`rootDisplayPath` 只用于显示。
 - `skills[].shadowed`：同名覆盖标记，只进 `warnings`，页面不渲染。
 - `skills[].registry`：**只有 `skills` CLI 装过的技能才有这个字段**，内容取自锁文件：该技能的来源仓库（`source`）、仓库类型与地址（`sourceType` / `sourceUrl`）、所属插件（`pluginName`）、提交（`commit`）、安装时间（`installedAt`），以及锁的归属（`scope`：`global` / `project`）。手动复制安装的技能没有锁条目，因此没有这个字段，页面也不会显示来源徽标。
-- `warnings`：解析失败、同名覆盖等汇总；页面只显示一条通用横幅。
+- `warnings`：解析失败、同名覆盖、工作区未注册等汇总；页面按原样逐条列在警告横幅里（标题文案是 `warningsTitle`），不做二次归类。
 - 这份响应由 `createInventoryIndex().read()` 全量扫描产生，并替换服务端快照；后续开关 / 打开文件夹只查快照，不会重新生成整份 inventory。

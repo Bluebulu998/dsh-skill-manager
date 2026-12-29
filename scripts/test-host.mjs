@@ -125,7 +125,11 @@ const fakeFs = {
     return { version: `v${versions.get(target.displayPath) ?? 0}`, type: 'file' }
   },
   async readText(target) { return readFileSync(target.displayPath, 'utf8') },
-  async writeText(target, text, expected) {
+  async writeText(target, text, options) {
+    if (options === null || typeof options !== 'object' || !Number.isInteger(options.createMode)) {
+      throw Object.assign(new Error('invalid write options'), { code: 'FS_INVALID_ARGUMENT' })
+    }
+    const expected = options.expected
     const current = `v${versions.get(target.displayPath) ?? 0}`
     if (expected && expected.kind === 'replaceIfVersion' && expected.version !== current) {
       throw Object.assign(new Error('stale'), { code: 'FS_STALE_VERSION' })

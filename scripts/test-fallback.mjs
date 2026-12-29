@@ -254,7 +254,10 @@ const fencedFs = {
   async resolve(path) { return { displayPath: path, targetKey: realpathSync.native(path) } },
   async stat() { return { version: 'fenced-1', type: 'file' } },
   async readText(target) { return readFileSync(target.displayPath, 'utf8') },
-  async writeText(target, text, expected, signal, policy) {
+  async writeText(target, text, options, signal, policy) {
+    if (options === null || typeof options !== 'object' || !Number.isInteger(options.createMode)) {
+      throw Object.assign(new Error('invalid write options'), { code: 'FS_INVALID_ARGUMENT' })
+    }
     policies.push(policy)
     if (!fenceAllows(policy, target)) {
       throw Object.assign(

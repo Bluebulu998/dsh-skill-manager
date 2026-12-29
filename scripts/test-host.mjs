@@ -32,6 +32,12 @@ const userFile = join(userSkillDir, 'SKILL.md')
 writeFileSync(userFile, '---\nname: flat-demo\ndescription: Demo user skill\n---\nBody\n', 'utf8')
 const agentsFile = join(agentsSkillDir, 'SKILL.md')
 writeFileSync(agentsFile, '---\nname: agent-demo\ndescription: Demo agents skill\n---\nBody\n', 'utf8')
+// Same name in a higher-priority root (user-dsh 400 < user-agents 500): the
+// agents copy is shadowed and the warning must name it and the effective file.
+const shadowUserDir = join(userHome, 'skills', 'agent-demo-shadow')
+mkdirSync(shadowUserDir, { recursive: true })
+const shadowUserFile = join(shadowUserDir, 'SKILL.md')
+writeFileSync(shadowUserFile, '---\nname: agent-demo\ndescription: Shadowing user skill\n---\nBody\n', 'utf8')
 const archiveFile = join(archiveSkillDir, 'SKILL.md')
 writeFileSync(archiveFile, '---\nname: packaged-demo\ndescription: Demo packaged skill\n---\nBody\n', 'utf8')
 
@@ -212,7 +218,7 @@ for (const route of Object.values(ROUTES)) {
   if (!hit.methods.includes(route.method)) throw new Error(`route ${route.path} must accept ${route.method}, got ${hit.methods.join(',')}`)
 }
 console.log('ok the inventory response and route table satisfy lib/contracts.js')
-if (inventory.skills.length !== 8) throw new Error(`expected 8 skills, got ${inventory.skills.length}`)
+if (inventory.skills.length !== 9) throw new Error(`expected 9 skills, got ${inventory.skills.length}`)
 if (!inventory.roots.some((entry) => entry.source === 'project-dsh' && entry.exists)) throw new Error('missing project root')
 if (!inventory.roots.some((entry) => entry.source === 'user-dsh')) throw new Error('missing user root')
 if (!inventory.roots.some((entry) => entry.source === 'user-agents' && entry.exists)) throw new Error('missing user-agents root')
@@ -231,6 +237,16 @@ if (skillNames.has('binary-skill')) throw new Error('binary files must be skippe
 if (skillNames.has('invalid-skill')) throw new Error('invalid UTF-8 files must be skipped')
 if (!inventory.warnings.some((warning) => warning.includes('binary.md'))) throw new Error('missing binary-file warning')
 if (!inventory.warnings.some((warning) => warning.includes('invalid.md'))) throw new Error('missing invalid-UTF-8 warning')
+const shadowedAgent = inventory.skills.find((skill) => skill.path === real(agentsFile))
+const shadowingUser = inventory.skills.find((skill) => skill.path === real(shadowUserFile))
+if (!shadowedAgent || shadowedAgent.shadowed !== true) throw new Error('the lower-priority agent-demo copy must be marked shadowed')
+if (!shadowingUser || shadowingUser.shadowed !== false) throw new Error('the higher-priority agent-demo copy must stay effective')
+const shadowWarning = inventory.warnings.find((warning) => warning.includes('agent-demo'))
+if (!shadowWarning) throw new Error('missing warning naming the shadowed skill')
+if (!shadowWarning.includes(real(agentsFile)) || !shadowWarning.includes(real(shadowUserFile))) {
+  throw new Error(`the shadow warning must name both the effective and the shadowed file: ${shadowWarning}`)
+}
+console.log('ok the shadow warning names the shadowed skill and the effective file')
 if (linked && inventory.skills.filter((skill) => skill.name === 'flat-demo').length !== 1) {
   throw new Error('a symlinked skill alias must be deduplicated by realpath')
 }

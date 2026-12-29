@@ -167,7 +167,7 @@ const inventoryPayload = {
     },
   ],
   warnings: [
-    '2 个技能被更高优先级扫描根里的同名技能覆盖，改动它们不会影响模型看到的目录。',
+    '「retro」被更高优先级的同名技能覆盖（来源：项目「minimax-code」；生效文件：D:\\work\\.dsh\\skills\\retro\\SKILL.md）；改动被覆盖的 C:\\Users\\demo\\.agents\\skills\\retro\\SKILL.md 不会影响模型看到的目录。',
     'D:\\work\\.dsh\\skills\\broken.md：YAML frontmatter 无法解析。',
   ],
 }

@@ -593,16 +593,25 @@ function discover(scope) {
   const overlaps = (left, right) => appliesEverywhere(left)
     || appliesEverywhere(right)
     || left.workspaces.some((cwd) => right.workspaces.includes(cwd))
-  let shadowed = 0
   for (const skill of skills) {
-    skill.shadowed = skills.some((other) => other !== skill
-      && other.name === skill.name
-      && other.rank < skill.rank
-      && overlaps(other, skill))
-    if (skill.shadowed) shadowed += 1
-  }
-  if (shadowed > 0) {
-    warnings.push(`${shadowed} 个技能被更高优先级扫描根里的同名技能覆盖，改动它们不会影响模型看到的目录。`)
+    let winner = null
+    for (const other of skills) {
+      if (other === skill || other.name !== skill.name || other.rank >= skill.rank) continue
+      if (!overlaps(other, skill)) continue
+      // The effective copy is the lowest-rank match; equal ranks keep scan order.
+      if (winner === null || other.rank < winner.rank) winner = other
+    }
+    skill.shadowed = winner !== null
+    if (winner === null) continue
+    // Name the shadowed skill and the file that actually wins: a bare count
+    // left the user guessing which duplicate had no effect.
+    const projectTitle = Array.isArray(winner.project?.titles)
+      ? winner.project.titles.find((title) => typeof title === 'string' && title.length > 0)
+      : undefined
+    const holder = typeof projectTitle === 'string' && projectTitle.length > 0
+      ? `项目「${projectTitle}」`
+      : `目录「${winner.rootDisplayPath ?? winner.rootPath ?? winner.displaySource}」`
+    warnings.push(`「${skill.name}」被更高优先级的同名技能覆盖（来源：${holder}；生效文件：${winner.path}）；改动被覆盖的 ${skill.path} 不会影响模型看到的目录。`)
   }
   if (workspaces.length === 0) {
     warnings.push('还没有注册任何工作区，项目级扫描根未列出。')
